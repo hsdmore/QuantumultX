@@ -29,10 +29,25 @@ resource_parser_url = https://raw.githubusercontent.com/hsdmore/QuantumultX/refs
 ## 节点排序
 
 ```text
-sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬
+sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬&sort-group=PrivateNET>PublicNET&sortx=1
 ```
 
-🧠 节点排在法国之后、日本之前。可按需调整排序关键词。
+排序按三层执行：
+
+1. `sort`：先按国家或主关键词分组，🧠 节点在法国之后、日本之前。
+2. `sort-group`：每个主分组内部统一按 PrivateNET → PublicNET 排列。交换这两项即可让 PublicNET 在前。
+3. `sortx=1`：每类内部按名称和自然编号正序排列，例如 2 在 10 前；`sortx=-1` 为逆序。
+
+`sort-group` 使用节点名关键词，不区分大小写，多项用 `>` 连接；未匹配的节点放在所属主分组最后。它只匹配名称，不匹配服务器地址或密码。
+省略 `sortx` 时，同一类型内部保留原顺序。省略 `sort-group` 时，完全沿用原有排序行为。
+未设置 `sort` 或使用 `sort=0` 时，整个订阅视为一个主分组，不会自动猜测国家。
+可在解析器的可视化界面中设置“组内类型顺序”和“组内名称顺序”。
+
+当前使用的完整参数：
+
+```text
+#emoji=2&rename=[V]☠️+FR%20PublicNET01@FR%20PublicNET%2001+AI%20JUST%20FOR%20AGENT@🧠%20AI%20JUST%20FOR%20AGENT&sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬&sort-group=PrivateNET>PublicNET&sortx=1
+```
 
 ## 更新
 

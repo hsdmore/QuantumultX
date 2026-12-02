@@ -46,6 +46,8 @@
   ❖ 用 < 或 > 连接关键词或正则时，匹配整条节点配置并分组排序
   ❖ sort=🇭🇰>🇸🇬>🇯🇵>🇺🇸 , 靠前排序
   ❖ sort=IEPL<IPLC<BGP , 靠后排序
+⦿ sort-group=PrivateNET>PublicNET，在每个 sort 分组内按节点名关键词再次排序；未匹配的放在该组最后
+  ❖ sortx=1/-1，指定组内名称正序/逆序；配合 sort-group 时按数字大小排列编号
 ⦿ info=1, 开启通知提示机场 ✈️ 流量信息(如有提供);
   ❖ SIP008 订阅的已用和剩余流量可随解析结果回传，也可用 info=1 查看
 ⦿ flow=2022-06-02:1000:54, 订阅到期时间:总流量:已用流量
@@ -265,7 +267,17 @@ $parser.hashSchema = function () {
               description: "用 npt 调整节点名中的数字。", options: _nptOptions() },
             { type: "text", key: "sort", label: "节点排序",
               description: "用 sort 在改名与旗帜处理后排序。1 正序，-1 逆序，x 随机，0 沿用原序。用 > 或 < 连接关键词或正则，按整条配置分组。",
-              placeholder: "🇭🇰>🇯🇵>🇺🇸" }
+              placeholder: "🇭🇰>🇯🇵>🇺🇸" },
+            { type: "text", key: "sort-group", label: "组内类型顺序",
+              description: "在每个 sort 分组内按节点名关键词排序，用 > 连接；不区分大小写，未匹配的放在该组最后。",
+              placeholder: "PrivateNET>PublicNET" },
+            { type: "select", key: "sortx", label: "组内名称顺序",
+              description: "1 正序，-1 逆序；配合 sort-group 时，编号按数字大小排序。",
+              options: [
+                { label: "沿用原顺序", value: "" },
+                { label: "正序", value: "1" },
+                { label: "逆序", value: "-1" }
+              ] }
           ] },
         { type: "group", title: "🔌 连接设置",
           items: [
@@ -414,7 +426,7 @@ $parser.hashToUI = function (hash) {
   var values = Object.create(null);
   var unknown = [];
   var customUserAgent;
-  var decodedTextKeys = ["checkurl", "regex", "regout", "policy", "relay"];
+  var decodedTextKeys = ["checkurl", "regex", "regout", "policy", "relay", "sort-group"];
 
   pairs.forEach(function (p) {
     if (!p) return;
@@ -526,7 +538,7 @@ $parser.uiToHash = function (values) {
   });
 
   var parts = [];
-  var decodedTextKeys = ["checkurl", "regex", "regout", "policy", "relay", "user-agent"];
+  var decodedTextKeys = ["checkurl", "regex", "regout", "policy", "relay", "user-agent", "sort-group"];
 
   Object.keys(values).forEach(function (k) {
     if (k === "__unknown") return;
@@ -696,6 +708,8 @@ var certKey = [...resourceParams.keys()].find(key => key === "cert" || key === "
 var Pcert0 = resourceParams.get(certKey)
 var Psort0 = resourceParams.get("sort") ?? 0
 var PsortX = resourceParams.get("sortx") ?? 0
+var PsortGroup = DecodeParameter(resourceParams.get("sort-group") ?? "").split(">").map(item => item.trim().toLowerCase()).filter(Boolean)
+if (PsortGroup.some(item => item.indexOf("<") != -1)) assignmentError ||= "sort-group 请用 > 连接节点名关键词。"
 var PTls13 = resourceParams.get("tls13") ?? 0
 var notificationOption = resourceParams.get("ntf")
 var Pntf0 = notificationOption === "0" || notificationOption === "1" ? Number(notificationOption) : 2
@@ -1184,7 +1198,7 @@ function ResourceParse() {
       if (Pemoji) nodes = emoji_handle(nodes, Pemoji)
       if (Psuffix == 1 || Psuffix == -1) nodes = nodes.map(Psuffix == 1 ? type_suffix : type_prefix)
       nodes = nodes.map(type_handle).map(emoji_prefix_handle).map(tag_handle)
-      if (Psort0) nodes = QXSort(nodes, Psort0)
+      if (Psort0 || PsortGroup.length) nodes = QXSort(nodes, Psort0)
       if (para1.indexOf("node_index_prefix") != -1) nodes = index_handle(nodes)
       nodes = TagCheck_QX(nodes)
       if (PUOT == 1) nodes = nodes.map(UOT)
@@ -4586,13 +4600,13 @@ function isQuanXRewrite(content, report) {
 function QXSort(content, para) {
     var nlist = content;//.split("\n");
     if (para == 1) {
-        return nlist.sort(ToTag)
+        return PsortGroup.length ? Sort_NodeGroups(nlist.sort(ToTag)) : nlist.sort(ToTag)
     } else if (para == -1) {
-        return nlist.sort(ToTagR)
+        return PsortGroup.length ? Sort_NodeGroups(nlist.sort(ToTagR)) : nlist.sort(ToTagR)
     } else if(para == "x") {
-        return shuffle(nlist)
+        return PsortGroup.length ? Sort_NodeGroups(shuffle(nlist)) : shuffle(nlist)
     } else if(para == "0") {
-        return nlist
+        return PsortGroup.length ? Sort_NodeGroups(nlist) : nlist
     } else {
       return Sort_KWD (nlist,para) //关键词排序
     }
@@ -4624,6 +4638,50 @@ function shuffle(arr) {
 }
 
 //根据指定规则排序
+// sort-group 只在当前主分组内生效，匹配节点名，不读取服务器地址或密码。
+function Sort_NodeGroups(nodes) {
+  var buckets = PsortGroup.map(() => []);
+  buckets.push([]);
+  nodes.forEach(function(node) {
+    var tag = SortNodeName(node).toLowerCase();
+    var rank = PsortGroup.findIndex(keyword => tag.indexOf(keyword) != -1);
+    buckets[rank < 0 ? PsortGroup.length : rank].push(node);
+  });
+  var output = [];
+  buckets.forEach(function(bucket) {
+    if (PsortX == 1 || PsortX == -1) {
+      var direction = PsortX == -1 ? -1 : 1;
+      bucket = bucket.map((node, index) => ({node, index})).sort(function(a, b) {
+        return direction * SortNaturalName(SortNodeName(a.node), SortNodeName(b.node)) || a.index - b.index;
+      }).map(item => item.node);
+    }
+    output = output.concat(bucket);
+  });
+  return output;
+}
+
+function SortNodeName(node) {
+  var match = /(?:^|,)\s*tag\s*=\s*([^,]*)/.exec(node);
+  return match ? match[1].trim() : "";
+}
+
+// 比较数字片段的长度和值，避免 10 排在 2 前面，也不丢失较长编号的精度。
+function SortNaturalName(left, right) {
+  var a = left.match(/\d+|\D+/g) || [];
+  var b = right.match(/\d+|\D+/g) || [];
+  for (var i = 0; i < Math.min(a.length, b.length); i++) {
+    var x = a[i], y = b[i];
+    if (/^\d+$/.test(x) && /^\d+$/.test(y)) {
+      x = x.replace(/^0+(?=\d)/, "");
+      y = y.replace(/^0+(?=\d)/, "");
+      if (x.length != y.length) return x.length < y.length ? -1 : 1;
+    }
+    if (x != y) return x < y ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+
+//根据指定规则排序
 function Sort_KWD (cnt,strs) {
   strlist = strs.indexOf("<") != -1 ? strs.split("<"):strs.split(">")
   regj = strlist.map(item => RegExp(item, "i"))
@@ -4646,8 +4704,12 @@ function Sort_KWD (cnt,strs) {
       arr[strlist.length].push(cnt[i]) } // 不匹配项
   }
   //console.log(arr)
-  arr = PsortX == -1? arr.map(item => item.sort(ToTagR)):arr
-  arr = PsortX == 1? arr.map(item => item.sort(ToTag)):arr
+  if (PsortGroup.length) {
+    arr = arr.map(Sort_NodeGroups);
+  } else {
+    arr = PsortX == -1? arr.map(item => item.sort(ToTagR)):arr
+    arr = PsortX == 1? arr.map(item => item.sort(ToTag)):arr
+  }
   newarr = MixArr(arr,dir)
   return newarr
 }
@@ -4658,7 +4720,8 @@ function MixArr(cnt,dir){
     //console.log(dir)
     cnt0 = dir ==1? cnt0.concat(cnt[i]):cnt0.concat(cnt[cnt.length-2-i])
   }
-  cnt0 = dir ==1? cnt0.concat(cnt[cnt.length-1].sort(ToTag)):(cnt[cnt.length-1].sort(ToTagR)).concat(cnt0)
+  var remainder = PsortGroup.length ? cnt[cnt.length-1] : cnt[cnt.length-1].sort(dir == 1 ? ToTag : ToTagR);
+  cnt0 = dir ==1? cnt0.concat(remainder):remainder.concat(cnt0)
   return cnt0
 }
 
