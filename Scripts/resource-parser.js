@@ -131,7 +131,7 @@ $parser.hashSchema = function () {
   function _emojiOptions() {
     return [
       { label: "沿用旗帜", value: "" },
-      { label: "🇭🇰 添加旗帜", value: "1" },
+      { label: "添加旗帜（外版）", value: "1" },
       { label: "添加旗帜（国行）", value: "2" },
       { label: "移除旗帜", value: "-1" }
     ];
