@@ -4826,10 +4826,71 @@ function rename_emoji(sname, preferred) {
     return [icon + " " + plainName, icon];
 }
 
+// 英文名称按完整单词/短语匹配；支持 Hong Kong、Hong-Kong 和 HongKong，允许紧接数字。
+function CountryEmojiNamePattern(keyword) {
+    var letters = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F";
+    var words = keyword.split(/[\s_-]+/).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return new RegExp("(^|[^" + letters + "])" + words.join("[\\s_-]*") + "(?=$|[^" + letters + "])", "i");
+}
+
+function BuildCountryEmojiRules(table, supplement) {
+    var rules = {info: table["🏳️‍🌈"], names: [], codes: Object.create(null), weak: []};
+    var order = 0;
+    Object.keys(table).forEach(function(rawFlag) {
+        if (rawFlag === "🏳️‍🌈") return;
+        var flag = rawFlag.replace(/\uFE0F$/, "");
+        var seen = Object.create(null);
+        table[rawFlag].concat(supplement[rawFlag] || []).forEach(function(value) {
+            var keyword = value.trim();
+            var normalized = keyword.toLowerCase();
+            if (!keyword || seen[normalized]) return;
+            seen[normalized] = true;
+            var code = keyword.replace(/[\s_-]+$/g, "");
+            if (/^[A-Z]{2,3}$/.test(code) || /^(?:HKBN|HINET)$/.test(code)) {
+                if (!rules.codes[code]) rules.codes[code] = {flag: flag, order: order};
+            } else if (/^[\u3400-\u9FFF]$/.test(keyword)) {
+                rules.weak.push({flag: flag, pattern: new RegExp("(^|[^\\u3400-\\u9FFF])" + keyword + "(?=$|[^\\u3400-\\u9FFF])")});
+            } else if (/^[\x00-\x7F\u00C0-\u024F]+$/.test(keyword)) {
+                var rule = {flag: flag, pattern: CountryEmojiNamePattern(keyword)};
+                (normalized === "back" ? rules.weak : rules.names).push(rule);
+            } else {
+                rules.names.push({flag: flag, keyword: keyword});
+            }
+        });
+        order++;
+    });
+    return rules;
+}
+
+function MatchCountryEmoji(sname, rules) {
+    var lowerName = sname.toLowerCase();
+    if (rules.info.some(keyword => lowerName.indexOf(keyword.toLowerCase()) !== -1)) return "🏳️‍🌈";
+    // 完整地区名/城市名优先，避免短码抢先命中。不同地区之间沿用原地区表顺序。
+    for (var i = 0; i < rules.names.length; i++) {
+        var named = rules.names[i];
+        if (named.pattern ? named.pattern.test(sname) : sname.indexOf(named.keyword) !== -1) return named.flag;
+    }
+    var words = /[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]+/g;
+    var match, selected = null;
+    while ((match = words.exec(sname)) !== null) {
+        var word = match[0], upper = word.toUpperCase();
+        // 大写代码作为显式标记；小写代码仅在紧接编号时识别，避免英语 is/no/it/us 被当作地区。
+        if (word !== upper && !/\d/.test(sname.charAt(words.lastIndex))) continue;
+        var coded = rules.codes[upper];
+        if (coded && (!selected || coded.order < selected.order)) selected = coded;
+    }
+    if (selected) return selected.flag;
+    for (var j = 0; j < rules.weak.length; j++) {
+        if (rules.weak[j].pattern.test(sname)) return rules.weak[j].flag;
+    }
+    return "🏴‍☠️";
+}
+
 //为节点名添加 emoji
 function get_emoji(emojip, sname, forcedEmoji) {
    if (forcedEmoji) { return [sname.trim(), forcedEmoji]; }
 
+   if (!get_emoji.countryRules) {
    var Lmoji = { 
     "🏳️‍🌈": ["流量", "套餐", "剩余", "重置", "到期" , "时间", "应急", "过期", "Bandwidth", "expire", "Traffic", "traffic"],
     "🇴🇲": ["阿曼", " OM "],
@@ -4863,7 +4924,7 @@ function get_emoji(emojip, sname, forcedEmoji) {
     "🇸🇰": ["斯洛伐克", "SK" , "Slovakia"],
     "🇸🇮": ["斯洛文尼亚", "斯洛文尼亞", "Slovenia"],
     "🇦🇲": ["亚美尼亚", "亞美尼亞", "Armenia"],
-    "🇷🇸": ["RS ","RS_", "塞尔维亚", "塞爾維亞", "Seville", "Sevilla"],
+    "🇷🇸": ["RS ","RS_", "塞尔维亚", "塞爾維亞"],
     "🇲🇩": ["摩爾多瓦"," MD-","摩尔多瓦", "Moldova"," MD "],
     "🇩🇪": ["DE ", "DE-", "DE_", "German", "GERMAN", "德国", "德國", "法兰克福","京德","滬德","廣德","沪德","广德"],
     "🇩🇰": ["DK","DNK","丹麦","丹麥", "Denmark"],
@@ -4982,22 +5043,165 @@ function get_emoji(emojip, sname, forcedEmoji) {
     "🇬🇫": ["法屬圭亞那","法属圭亚那"],
     "🇹🇹": ["特立尼达和多巴哥","特立尼達和多巴哥"]
   }
-    str1 = JSON.stringify(Lmoji)
-    aa = JSON.parse(str1)
-    bb = JSON.parse(str1.replace(/🇹🇼/g, " 🇨🇳"))
-    var cnt = emojip ==1? aa:bb;
-    var flag = 0;
-    for (var key in cnt) {
-        dd = cnt[key]
-        for (i in dd) {
-            if (sname.indexOf(dd[i]) != -1) {
-                flag = 1;
-                nname = key + " " + sname.replace(/[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g, "").trim(); // use regex to remove the original flag
-                return [nname,key]
-            }
-        }
-    }
-    if (flag == 0) { return ["🏴‍☠️ " + sname.replace(/[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]/g, "").trim(), "🏴‍☠️"] }
+    // 标准代码/英文地区名根据联合国 M49 表核对；仅内嵌数据，不发起网络查询。
+    // https://unstats.un.org/unsd/methodology/m49/overview/
+    var supplement = {
+       "🇴🇲": ["OM","OMN","Oman"],
+       "🇦🇩": ["AD","AND","Andorra"],
+       "🇦🇴": ["AO","AGO","Angola"],
+       "🇦🇫": ["AF","AFG","Afghanistan"],
+       "🇩🇿": ["DZ","DZA","Algeria"],
+       "🇫🇴": ["FO","FRO","Faroe Islands"],
+       "🇧🇲": ["BM","BMU","Bermuda"],
+       "🇦🇽": ["AX","ALA","Åland Islands"],
+       "🇦🇿": ["AZ","AZE","Azerbaijan"],
+       "🇦🇹": ["AT","AUT","Austria"],
+       "🇦🇺": ["AU","AUS","Australia","Melbourne","Brisbane","Perth"],
+       "🇧🇪": ["BE","BEL","Belgium"],
+       "🇧🇬": ["BG","BGR","Bulgaria"],
+       "🇵🇰": ["PK","PAK","Pakistan"],
+       "🇧🇭": ["BH","BHR","Bahrain"],
+       "🇵🇾": ["PY","PRY","Paraguay"],
+       "🇧🇧": ["BB","BRB","Barbados"],
+       "🇬🇶": ["GQ","GNQ","Equatorial Guinea"],
+       "🇹🇱": ["TL","Timor-Leste"],
+       "🇰🇭": ["KH","KHM","Cambodia"],
+       "🇿🇼": ["ZW","ZWE","Zimbabwe"],
+       "🇺🇦": ["UA","UKR","Ukraine"],
+       "🇺🇿": ["UZ","UZB","Uzbekistan"],
+       "🇭🇷": ["HR","HRV","Croatia"],
+       "🇨🇦": ["CA","CAN","Canada","Toronto","Vancouver","Montreal"],
+       "🇨🇭": ["CH","CHE","Switzerland"],
+       "🇳🇬": ["NG","NGA","Nigeria"],
+       "🇨🇿": ["CZ","CZE","Czechia","Czech Republic"],
+       "🇸🇰": ["SK","SVK","Slovakia"],
+       "🇸🇮": ["SI","SVN","Slovenia"],
+       "🇦🇲": ["AM","ARM","Armenia"],
+       "🇷🇸": ["RS","SRB","Serbia","Serbia","Belgrade","塞尔维亚","塞爾維亞","贝尔格莱德","貝爾格萊德"],
+       "🇲🇩": ["MD","MDA","Republic of Moldova"],
+       "🇩🇪": ["DE","DEU","Germany","Frankfurt","Berlin","Munich"],
+       "🇩🇰": ["DK","DNK","Denmark"],
+       "🇪🇸": ["ES","ESP","Spain","Seville","Sevilla","Madrid","Barcelona","塞维利亚","塞維利亞"],
+       "🇪🇺": ["EU","Europe"],
+       "🇫🇮": ["FI","FIN","Finland"],
+       "🇫🇷": ["FR","FRA","France","Paris"],
+       "🇷🇪": ["RE","REU","Réunion"],
+       "🇨🇼": ["CW","CUW","Curaçao"],
+       "🇬🇧": ["GB","GBR","United Kingdom of Great Britain and Northern Ireland","U.K.","London","Manchester","Scotland","Wales","Northern Ireland"],
+       "🇲🇴": ["MO","MAC","China, Macao Special Administrative Region"],
+       "🇰🇿": ["KZ","KAZ","Kazakhstan"],
+       "🇱🇦": ["LA","LAO","Lao People's Democratic Republic"],
+       "🇭🇺": ["HU","HUN","Hungary"],
+       "🇭🇳": ["HN","HND","Honduras"],
+       "🇱🇹": ["LT","LTU","Lithuania"],
+       "🇱🇰": ["LK","LKA","Sri Lanka"],
+       "🇧🇾": ["BY","BLR","Belarus"],
+       "🇷🇺": ["RU","RUS","Russian Federation"],
+       "🇸🇬": ["SG","SGP","Singapore"],
+       "🇺🇸": ["US","USA","United States of America","Los Angeles","San Francisco","New York","Seattle","New Mexico","U.S.","U.S.A."],
+       "🇹🇼": ["TW","TWN","Taipei","Taichung","Kaohsiung"],
+       "🇮🇩": ["ID","IDN","Indonesia"],
+       "🇮🇪": ["IE","IRL","Ireland"],
+       "🇮🇱": ["IL","ISR","Israel"],
+       "🇮🇳": ["IN","IND","India"],
+       "🇮🇸": ["IS","ISL","Iceland"],
+       "🇰🇵": ["KP","PRK","Democratic People's Republic of Korea"],
+       "🇰🇷": ["KR","KOR","Republic of Korea","Seoul","Busan","South Korea","釜山"],
+       "🇬🇭": ["GH","GHA","Ghana"],
+       "🇱🇺": ["LU","LUX","Luxembourg"],
+       "🇱🇻": ["LV","LVA","Latvia"],
+       "🇧🇩": ["BD","BGD","Bangladesh"],
+       "🇲🇽️": ["MX","MEX","Mexico"],
+       "🇲🇾": ["MY","MYS","Malaysia"],
+       "🇲🇲": ["MM","MMR","Myanmar"],
+       "🇳🇮": ["NI","NIC","Nicaragua"],
+       "🇳🇱": ["NL","NLD","Netherlands (Kingdom of the)"],
+       "🇵🇭": ["PH","PHL","Philippines"],
+       "🇷🇴": ["RO","ROU","Romania"],
+       "🇸🇦": ["SA","SAU","Saudi Arabia"],
+       "🇸🇪": ["SE","SWE","Sweden"],
+       "🇹🇭": ["TH","THA","Thailand"],
+       "🇹🇷": ["TR","TUR","Türkiye","Turkiye"],
+       "🇻🇳": ["VN","VNM","Viet Nam"],
+       "🇮🇹": ["IT","ITA","Italy"],
+       "🇿🇦": ["ZA","ZAF","South Africa"],
+       "🇦🇪": ["AE","ARE","United Arab Emirates"],
+       "🇧🇷": ["BR","BRA","Brazil"],
+       "🇯🇵": ["JP","JPN","Japan","Osaka","Kyoto","Nagoya","Fukuoka","Sapporo","Yokohama"],
+       "🇦🇷": ["AR","ARG","Argentina"],
+       "🇳🇴": ["NO","NOR","Norway"],
+       "🇵🇱": ["PL","POL","Poland"],
+       "🇨🇱": ["CL","CHL","Chile"],
+       "🇳🇿": ["NZ","NZL","New Zealand"],
+       "🇬🇷": ["GR","GRC","Greece"],
+       "🇪🇬": ["EG","EGY","Egypt"],
+       "🇮🇲": ["IM","IMN","Isle of Man"],
+       "🇵🇹": ["PT","PRT","Portugal"],
+       "🇲🇳": ["MN","MNG","Mongolia"],
+       "🇵🇪": ["PE","PER","Peru"],
+       "🇨🇴": ["CO","COL","Colombia"],
+       "🇪🇪": ["EE","EST","Estonia"],
+       "🇱🇾": ["LY","LBY","Libya"],
+       "🇲🇰": ["MK","MKD","North Macedonia"],
+       "🇲🇹": ["MT","MLT","Malta","馬耳他"],
+       "🇻🇪": ["VE","VEN","Venezuela (Bolivarian Republic of)"],
+       "🇧🇦": ["BA","BIH","Bosnia and Herzegovina"],
+       "🇬🇪": ["GE","GEO","Georgia"],
+       "🇦🇱": ["AL","ALB","Albania"],
+       "🇨🇾": ["CY","CYP","Cyprus"],
+       "🇨🇷": ["CR","CRI","Costa Rica","哥斯大黎加"],
+       "🇹🇳": ["TN","TUN","Tunisia"],
+       "🇻🇦": ["VA","VAT","Holy See"],
+       "🇷🇼": ["RW","RWA","Rwanda"],
+       "🇵🇦": ["PA","PAN","Panama"],
+       "🇮🇷": ["IR","IRN","Iran (Islamic Republic of)"],
+       "🇯🇴": ["JO","JOR","Jordan"],
+       "🇺🇾": ["UY","URY","Uruguay"],
+       "🇰🇪": ["KE","KEN","Kenya"],
+       "🇰🇬": ["KG","KGZ","Kyrgyzstan"],
+       "🇳🇵": ["NP","NPL","Nepal"],
+       "🇽🇰": ["XK"],
+       "🇲🇦": ["MA","MAR","Morocco"],
+       "🇪🇨": ["EC","ECU","Ecuador"],
+       "🇲🇺": ["MU","MUS","Mauritius"],
+       "🇵🇷": ["PR","PRI","Puerto Rico"],
+       "🇬🇹": ["GT","GTM","Guatemala"],
+       "🇭🇰": ["HK","HKG","China, Hong Kong Special Administrative Region"],
+       "🇨🇳": ["CN","CHN","China"],
+       "🇨🇺": ["CU","CUB","Cuba"],
+       "🇸🇲": ["SM","SMR","San Marino"],
+       "🇰🇾": ["KY","CYM","Cayman Islands"],
+       "🇫🇯": ["FJ","FJI","Fiji"],
+       "🇬🇱": ["GL","GRL","Greenland"],
+       "🇬🇮": ["GI","GIB","Gibraltar"],
+       "🇲🇪": ["ME","MNE","Montenegro"],
+       "🇱🇮": ["LI","LIE","Liechtenstein"],
+       "🇬🇺": ["GU","GUM","Guam"],
+       "🇦🇶": ["AQ","ATA","Antarctica"],
+       "🇧🇹": ["BT","BTN","Bhutan"],
+       "🇲🇻": ["MV","MDV","Maldives"],
+       "🇮🇶": ["IQ","IRQ","Iraq"],
+       "🇸🇨": ["SC","SYC","Seychelles"],
+       "🇶🇦": ["QA","QAT","Qatar"],
+       "🇸🇾": ["SY","SYR","Syrian Arab Republic"],
+       "🇱🇧": ["LB","LBN","Lebanon"],
+       "🇧🇳": ["BN","BRN","Brunei Darussalam"],
+       "🇨🇻": ["CV","CPV","Cabo Verde"],
+       "🇸🇷": ["SR","SUR","Suriname"],
+       "🇲🇨": ["MC","MCO","Monaco"],
+       "🇯🇲": ["JM","JAM","Jamaica"],
+       "🇹🇬": ["TG","TGO","Togo"],
+       "🇵🇸": ["PS","PSE","State of Palestine"],
+       "🇬🇫": ["GF","GUF","French Guiana"],
+       "🇹🇹": ["TT","TTO","Trinidad and Tobago"]
+    };
+    get_emoji.countryRules = BuildCountryEmojiRules(Lmoji, supplement);
+   }
+   var flag = MatchCountryEmoji(sname, get_emoji.countryRules);
+   if (emojip != 1 && flag === "🇹🇼") flag = "🇨🇳";
+   var plainName = sname.replace(/[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]\uFE0F?/g, "").trim()
+       .replace(/^(?:(?:🏴‍☠️|🏳️‍🌈|🌏)\s*)+/, "").trim();
+   return [flag + " " + plainName, flag];
 }
 
 //emoji 处理
