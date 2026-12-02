@@ -1,30 +1,41 @@
-# QuantumultX
-> > [!TIP]
-> >
-> > <u>**纯自用，无规则，不保证维护，不保证更新**</u>
-> >
-> > 2026-05-18
+# Quantumult X 资源解析器 · DONG
 
+个人使用的资源解析器修改版，基于 [KOP-XIAO/QuantumultX](https://github.com/KOP-XIAO/QuantumultX)。
 
+## 使用
 
-仅以下项目前还更新维护：    
+在圈 X 配置的 `[general]` 中设置：
 
-1⃣️ Quantumult X 资源解析器:   
+```ini
+resource_parser_url = https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/resource-parser.js
+```
 
+为节点订阅开启资源解析器（`opt-parser=true`），保存配置、更新解析器并刷新订阅。
 
-https://github.com/KOP-XIAO/QuantumultX/blob/master/Scripts/resource-parser.js
+## 自定义节点图标
 
+配合 `emoji=1` 或 `emoji=2`，通过 `rename` 为任意节点指定国旗或常见 Emoji。显式指定的图标优先于自动国家识别，并清理节点名中的旧图标。
 
+例如保留完整名称，改用 🧠：
 
-有bug请反馈 [@ShawnKOP_Parser_Bot](https://t.me/Shawn_Parser_Bot) 
+```text
+#emoji=2&rename=AI%20JUST%20FOR%20AGENT@🧠%20AI%20JUST%20FOR%20AGENT
+```
 
-更新请关注 tg 频道 https://t.me/QuanX_API
+将 🧠 换成 🇯🇵 即可更换图标。未指定图标的节点沿用上游识别逻辑；`rrname` 沿用上游功能，不增加图标覆盖。
 
+已有 `#` 参数时用 `&` 拼接；同一个 `rename` 中的多条规则用 `+` 连接。
 
+## 节点排序
 
-如觉得有帮助，可以请喝杯咖啡:
+```text
+sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬
+```
 
+🧠 节点排在法国之后、日本之前。可按需调整排序关键词。
 
+## 更新
 
-<img src="https://tva1.sinaimg.cn/large/007S8ZIlgy1geiniiv2onj30u00u0wgi.jpg" alt="IMG_5957" style="zoom:23%;" />
+通过 Sync fork 合并上游更新。出现冲突时，需要同时保留上游的新功能和本仓库的图标覆盖逻辑，并完成测试；不要直接丢弃本仓库修改。
 
+顶部显示名称为 DONG，日期只保留到日，首页说明已精简。原始项目来源见页首链接。
