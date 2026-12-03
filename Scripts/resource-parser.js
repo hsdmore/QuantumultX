@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©DONG  ⟦2026-12-02⟧
+☑️ 资源解析器 ©DONG  ⟦2026-12-03⟧
 ----------------------------------------------------------
 
 🤖 主要功能: 
@@ -588,7 +588,31 @@ const inRetry = currentUA && currentUA.length > 0;
 let link0 = typeof $resource.link == "string" ? $resource.link : ""
 let content0 = typeof $resource.content == "string" ? $resource.content : ""
 let subinfo = $resource.info
+// 本地中转将原订阅和已检测的地区一同提供；解析器自身不联网或读取持久存储。
+var GeoIPCountryCache = Object.create(null)
+var GeoIPRuntime = null
+var GeoIPCacheHits = Object.create(null)
+if (/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/qxgeoip\/[A-Za-z0-9_-]{32,64}\/sub\/[a-z0-9_-]{1,32}(?:[?#]|$)/i.test(link0) &&
+    content0.length <= 8 * 1024 * 1024 && /^\s*\{/.test(content0) && content0.slice(0, 100).indexOf('"qx_geoip_bridge"') !== -1) {
+  try {
+    var geoPacket = JSON.parse(content0)
+    if (geoPacket.qx_geoip_bridge === 1 && typeof geoPacket.content === "string") {
+      GeoIPRuntime = QXGeoIPHelpers()
+      GeoIPCountryCache = GeoIPRuntime.cache(geoPacket.cache, Math.floor(Date.now() / 1000))
+      content0 = geoPacket.content
+    }
+  } catch (err) { /* 无效包装按原格式处理，不套用地区缓存。 */ }
+}
 var invalidParameter = false
+
+function GeoIPCountryForServer(server) {
+  if (!GeoIPRuntime) return ""
+  var key = GeoIPRuntime.identity(server)
+  var record = key && GeoIPCountryCache[key]
+  if (!record) return ""
+  GeoIPCacheHits[key] = true
+  return record.country
+}
 
 function DecodeParameter(value) {
   try { return decodeURIComponent(value) }
@@ -1759,7 +1783,7 @@ function emoji_prefix_handle(item) {
 function getnode_emoji(item,ind){
   ind = !/^(1|2)$/.test(ind) ? 2 : ind
   if(item.indexOf("tag=")!=-1) {
-    return get_emoji(ind,item.split("tag=")[1],RenameEmojiServers[item])[1]
+    return get_emoji(ind,item.split("tag=")[1],RenameEmojiServers[item],GeoIPCountryForServer(item))[1]
   }
 }
 
@@ -4886,11 +4910,160 @@ function MatchCountryEmoji(sname, rules) {
     return "🏴‍☠️";
 }
 
-//为节点名添加 emoji
-function get_emoji(emojip, sname, forcedEmoji) {
-   if (forcedEmoji) { return [sname.trim(), forcedEmoji]; }
+// BEGIN QX GEOIP SHARED
+// Shared by the parser and local-only GeoIP helpers. Generated copies are built
+// by Scripts/build-geoip.cjs. Identity hashes never contain plaintext credentials.
+function QXGeoIPHelpers() {
+  var CACHE_KEY = 'qx.geoip.country-cache.v1';
+  var MAX_AGE = 30 * 24 * 60 * 60;
+  var MAX_ENTRIES = 512;
+  var codes = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET EU FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW'.split(' ');
+  var countrySet = Object.create(null);
+  codes.forEach(function (code) { countrySet[code] = true; });
 
-   if (!get_emoji.countryRules) {
+  function country(value) {
+    var code = typeof value === 'string' ? value.toUpperCase() : '';
+    return countrySet[code] ? code : '';
+  }
+
+  function flag(value, mode) {
+    var code = country(value);
+    if (!code) return '';
+    if (code === 'TW' && Number(mode) === 2) code = 'CN';
+    return String.fromCodePoint(127397 + code.charCodeAt(0), 127397 + code.charCodeAt(1));
+  }
+
+  // SHA-256 is used for stable local identifiers, not for authentication.
+  var initial = [], constants = [], primes = [];
+  for (var candidate = 2; primes.length < 64; candidate++) {
+    var prime = true;
+    for (var pi = 0; pi < primes.length && primes[pi] * primes[pi] <= candidate; pi++) {
+      if (candidate % primes[pi] === 0) { prime = false; break; }
+    }
+    if (!prime) continue;
+    primes.push(candidate);
+    if (initial.length < 8) initial.push((Math.sqrt(candidate) * 4294967296) | 0);
+    constants.push((Math.pow(candidate, 1 / 3) * 4294967296) | 0);
+  }
+
+  function rotate(value, count) { return (value >>> count) | (value << (32 - count)); }
+  function sha256(text) {
+    var bytes = unescape(encodeURIComponent(String(text)));
+    var length = bytes.length;
+    var words = [];
+    for (var bi = 0; bi < length; bi++) words[bi >> 2] = (words[bi >> 2] || 0) | (bytes.charCodeAt(bi) << (24 - (bi % 4) * 8));
+    words[length >> 2] = (words[length >> 2] || 0) | (128 << (24 - (length % 4) * 8));
+    var end = (((length + 8) >> 6) + 1) * 16;
+    words[end - 2] = Math.floor(length / 536870912);
+    words[end - 1] = length * 8;
+    var hash = initial.slice();
+    for (var block = 0; block < end; block += 16) {
+      var w = [], a = hash[0], b = hash[1], c = hash[2], d = hash[3];
+      var e = hash[4], f = hash[5], g = hash[6], h = hash[7];
+      for (var round = 0; round < 64; round++) {
+        if (round < 16) w[round] = words[block + round] | 0;
+        else {
+          var x = w[round - 15], y = w[round - 2];
+          w[round] = ((rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + w[round - 16] +
+            (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10)) + w[round - 7]) | 0;
+        }
+        var first = (h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) +
+          ((e & f) ^ (~e & g)) + constants[round] + w[round]) | 0;
+        var second = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) +
+          ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + first) | 0;
+        d = c; c = b; b = a; a = (first + second) | 0;
+      }
+      [a, b, c, d, e, f, g, h].forEach(function (value, index) { hash[index] = (hash[index] + value) | 0; });
+    }
+    return hash.map(function (value) { return ('00000000' + (value >>> 0).toString(16)).slice(-8); }).join('');
+  }
+
+  function fields(line) {
+    if (typeof line !== 'string' || line.length > 32768 || /[\r\n\x00]/.test(line)) return null;
+    var parts = [], start = 0, quote = '', escaped = false;
+    for (var i = 0; i < line.length; i++) {
+      var ch = line.charAt(i);
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\' && quote) { escaped = true; continue; }
+      if (quote) { if (ch === quote) quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === ',') { parts.push(line.slice(start, i)); start = i + 1; }
+    }
+    parts.push(line.slice(start));
+    if (quote) return null;
+    var result = Object.create(null);
+    for (var j = 0; j < parts.length; j++) {
+      var eq = parts[j].indexOf('=');
+      if (eq < 1) continue;
+      var key = parts[j].slice(0, eq).trim().toLowerCase();
+      var value = parts[j].slice(eq + 1).trim();
+      if (/^".*"$/.test(value)) { try { value = JSON.parse(value); } catch (error) { value = value.slice(1, -1); } }
+      else if (/^'.*'$/.test(value)) value = value.slice(1, -1);
+      if (!Object.prototype.hasOwnProperty.call(result, key)) result[key] = value;
+    }
+    return { parts: parts, values: result };
+  }
+
+  function identity(line) {
+    try {
+      var parsed = fields(line);
+      if (!parsed || !parsed.parts.length) return '';
+      var head = parsed.parts[0].match(/^\s*([a-z][a-z0-9-]*)\s*=\s*(.+?)\s*$/i);
+      if (!head || !/^(?:shadowsocks|vmess|vless|trojan|http|socks5|anytls|hysteria2|mieru)$/i.test(head[1])) return '';
+      var values = parsed.values;
+      var endpoint = head[2].toLowerCase().replace(/\.(?=:\d+$)/, '');
+      if (!/^(?:\[[0-9a-f:.]+\]|[^\s,:\[\]]+):\d+$/i.test(endpoint)) return '';
+      var portAt = endpoint.lastIndexOf(':');
+      var port = Number(endpoint.slice(portAt + 1));
+      if (port < 1 || port > 65535) return '';
+      endpoint = endpoint.slice(0, portAt) + ':' + port;
+      var password = values.password || '';
+      if (/^(?:vmess|vless)$/i.test(head[1]) && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(password)) password = password.toLowerCase();
+      var material = [head[1].toLowerCase(), endpoint, values.username || values.user || '', password];
+      // Names, flags, numbering, fast-open and UDP preferences do not identify a node.
+      var routeKeys = ['obfs', 'obfs-host', 'obfs-uri', 'tls-host',
+        'reality-base64-pubkey', 'reality-hex-shortid'];
+      routeKeys.forEach(function (key) {
+        var value = values[key] || '';
+        if (key === 'obfs' || key === 'obfs-host' || key === 'tls-host') value = value.toLowerCase();
+        material.push(key, value);
+      });
+      return sha256(JSON.stringify(material));
+    } catch (error) { return ''; }
+  }
+
+  function cache(value, now) {
+    try { if (typeof value === 'string') value = JSON.parse(value); } catch (error) { value = null; }
+    var result = Object.create(null);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+    var keys = Object.keys(value).filter(function (key) {
+      if (!/^[0-9a-f]{64}$/.test(key)) return false;
+      var row = value[key];
+      return row && country(row.country) && typeof row.checkedAt === 'number' &&
+        isFinite(row.checkedAt) && row.checkedAt <= now + 300 && row.checkedAt >= now - MAX_AGE;
+    }).sort(function (a, b) { return value[b].checkedAt - value[a].checkedAt; }).slice(0, MAX_ENTRIES);
+    keys.forEach(function (key) { result[key] = { country: country(value[key].country), checkedAt: value[key].checkedAt }; });
+    return result;
+  }
+
+  function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  return { CACHE_KEY: CACHE_KEY, MAX_AGE: MAX_AGE, MAX_ENTRIES: MAX_ENTRIES, country: country, flag: flag,
+    sha256: sha256, identity: identity, cache: cache, escapeHTML: escapeHTML };
+}
+// END QX GEOIP SHARED
+
+//为节点名添加 emoji
+function get_emoji(emojip, sname, forcedEmoji, detectedCountry) {
+   if (forcedEmoji) { return [sname.trim(), forcedEmoji]; }
+   var detectedFlag = GeoIPRuntime ? GeoIPRuntime.flag(detectedCountry, emojip) : "";
+
+   if (!detectedFlag && !get_emoji.countryRules) {
    var Lmoji = { 
     "🏳️‍🌈": ["流量", "套餐", "剩余", "重置", "到期" , "时间", "应急", "过期", "Bandwidth", "expire", "Traffic", "traffic"],
     "🇴🇲": ["阿曼", " OM "],
@@ -5197,10 +5370,18 @@ function get_emoji(emojip, sname, forcedEmoji) {
     };
     get_emoji.countryRules = BuildCountryEmojiRules(Lmoji, supplement);
    }
-   var flag = MatchCountryEmoji(sname, get_emoji.countryRules);
+   var flag = detectedFlag || MatchCountryEmoji(sname, get_emoji.countryRules);
    if (emojip != 1 && flag === "🇹🇼") flag = "🇨🇳";
    var plainName = sname.replace(/[\uD83C][\uDDE6-\uDDFF][\uD83C][\uDDE6-\uDDFF]\uFE0F?/g, "").trim()
        .replace(/^(?:(?:🏴‍☠️|🏳️‍🌈|🌏)\s*)+/, "").trim();
+   if (detectedFlag) {
+     var leadingPattern = rename_emoji_pattern();
+     var leading;
+     while ((leading = leadingPattern.exec(plainName)) && leading.index === 0) {
+       plainName = plainName.slice(leading[0].length).trim();
+       leadingPattern.lastIndex = 0;
+     }
+   }
    return [flag + " " + plainName, flag];
 }
 
@@ -5216,15 +5397,19 @@ function emoji_handle(servers, Pemoji) {
             var nname = oname;//emoji_del(oname);
             // Code: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2, Emoji: https://emojipedia.org/flags/
             if (Pemoji == 1) {
-                var nname = get_emoji(1, nname, RenameEmojiServers[ser0[i]])[0]
+                var nname = get_emoji(1, nname, RenameEmojiServers[ser0[i]], GeoIPCountryForServer(ser0[i]))[0]
             } else if (Pemoji == 2) {
-                var nname = get_emoji(2, nname, RenameEmojiServers[ser0[i]])[0]
+                var nname = get_emoji(2, nname, RenameEmojiServers[ser0[i]], GeoIPCountryForServer(ser0[i]))[0]
             } else if (Pemoji == -1) {
                 nname = emoji_del(oname);
             }
             var nserver = hd + "tag=" + nname.replace("  ", " ").trim()
             nlist.push(nserver)
         }
+    }
+    if (GeoIPRuntime && resourceParams.get("geo-debug") === "1") {
+      $notify("地区缓存应用结果", "命中 " + Object.keys(GeoIPCacheHits).length + " 个节点",
+        "可用缓存 " + Object.keys(GeoIPCountryCache).length + " 条；手动 rename 图标仍然优先。")
     }
     return nlist
 }

@@ -38,20 +38,20 @@ resource_parser_url = https://raw.githubusercontent.com/hsdmore/QuantumultX/refs
 
 已依据[联合国 M49 代码表](https://unstats.un.org/unsd/methodology/m49/overview/)核对并补充原地区表所覆盖地区的代码与英文名称，另补充常见城市别名。
 原表将 `Seville/Sevilla` 归入塞尔维亚的错误已修正为[西班牙塞维利亚](https://www.spain.info/en/destination/seville/)。
-未找到地区信息时显示 🏴‍☠️，不会通过 IP 查询或擅自猜测实际出口。`AI JUST FOR AGENT` 可继续用 `rename` 指定为 🧠。
+未找到地区信息时显示 🏴‍☠️。解析器自身不联网查询 IP；启用下方本地地区助手后，可读取经指定节点检测的缓存。`AI JUST FOR AGENT` 也可继续用 `rename` 指定为 🧠。
 
 已有 `#` 参数时用 `&` 拼接；同一个 `rename` 中的多条规则用 `+` 连接。
 
 ## 节点排序
 
 ```text
-sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬&sort-group=PrivateNET>PublicNET&sortx=1
+sort=🇨🇳>🇭🇰>AI.*JUST.*FOR.*AGENT>🇺🇸>🇩🇪>🇫🇷>🇯🇵>🇸🇬&sort-group=PublicNET>PrivateNET&sortx=1
 ```
 
 排序按三层执行：
 
-1. `sort`：先按国家或主关键词分组，🧠 节点在法国之后、日本之前。
-2. `sort-group`：每个主分组内部统一按 PrivateNET → PublicNET 排列。交换这两项即可让 PublicNET 在前。
+1. `sort`：先按国家或主关键词分组，示例中的 AI 节点排在其他美国节点之前。
+2. `sort-group`：每个主分组内部统一按 PublicNET → PrivateNET 排列。交换这两项即可让 PrivateNET 在前。
 3. `sortx=1`：每类内部按名称和自然编号正序排列，例如 2 在 10 前；`sortx=-1` 为逆序。
 
 `sort-group` 使用节点名关键词，不区分大小写，多项用 `>` 连接；未匹配的节点放在所属主分组最后。它只匹配名称，不匹配服务器地址或密码。
@@ -59,13 +59,47 @@ sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬&sort-gr
 未设置 `sort` 或使用 `sort=0` 时，整个订阅视为一个主分组，不会自动猜测国家。
 可在解析器的可视化界面中设置“组内类型顺序”和“组内名称顺序”。
 
-当前使用的完整参数：
+完整参数示例（不手动指定 AI 的图标，可由检测缓存或名称识别决定）：
 
 ```text
-#emoji=2&rename=[V]☠️+FR%20PublicNET01@FR%20PublicNET%2001+AI%20JUST%20FOR%20AGENT@🧠%20AI%20JUST%20FOR%20AGENT&sort=🇨🇳>🇭🇰>🇺🇸>🇩🇪>🇫🇷>🧠>🇯🇵>🇸🇬&sort-group=PublicNET>PrivateNET&sortx=1
+#emoji=2&rename=[V]☠️+FR%20PublicNET01@FR%20PublicNET%2001&sort=🇨🇳>🇭🇰>AI.*JUST.*FOR.*AGENT>🇺🇸>🇩🇪>🇫🇷>🇯🇵>🇸🇬&sort-group=PublicNET>PrivateNET&sortx=1
 ```
 
-## 更新
+## 检测地区后自动套用
+
+这是一套可选的手机本地辅助功能：检测脚本通过所选节点访问 IP.SB，保存国家代码；本地 HTTP backend 下载原订阅并附上缓存，资源解析器在更新订阅时应用结果。订阅地址保存在圈 X 的存储中，不提交到 GitHub 或第三方订阅转换服务。
+
+当前为首版，已通过本地模拟和回归测试，仍需在真实设备上验证 HTTP backend 与节点菜单的完整联动。
+
+1. 保持使用本仓库正常版 `resource-parser.js`，更新解析器。
+2. 为本机生成一个 32～64 位随机访问路径标记，替换下面的 `YOUR_DEVICE_TOKEN_32_CHARS`。不要将实际标记或原订阅地址写进公开仓库。
+3. 将下面两行分别加入现有的 `[http_backend]` 和 `[task_local]` 分区。已有分区时仅添加对应配置行。
+
+```ini
+[http_backend]
+https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-backend.js, tag=本地节点地区助手, path=^/qxgeoip/YOUR_DEVICE_TOKEN_32_CHARS/
+
+[task_local]
+event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-detect.js, tag=识别地区并缓存, img-url=location.fill.viewfinder.system, enabled=true
+```
+
+4. 保存配置并保持圈 X VPN 开启，在本机 Safari 打开 `http://127.0.0.1:9999/qxgeoip/你的标记/setup/main`。
+5. 在本地页面粘贴原始订阅地址（可以包含原来的 `#emoji=…&rename=…&sort=…`），保存后复制生成的本地地址。编辑原来的这份节点订阅，替换地址，保持 `opt-parser=true`；资源名称和其他选项继续保留。
+6. 更新这份订阅。在需要纠正地区的节点操作菜单中运行“识别地区并缓存”，完成后再更新这份订阅。原英文名称保留，地区图标会按缓存显示。
+
+第二份订阅可用 `setup/free` 等不同代号注册；代号由小写字母、数字、下划线和横线组成。每份本地地址保留各自原有的参数。
+
+优先级为：`rename` 显式图标 → 有效检测缓存 → 原有名称识别。需要由检测结果决定图标时，移除该节点旧的手动图标覆盖规则；普通文字重命名继续生效。`emoji=1/2` 添加图标，国行模式对检测到的 TW 显示 🇨🇳；关闭或移除旗帜的模式继续生效。`rrname` 未增加强制覆盖功能。
+
+缓存有效期 30 天，最多保留 512 个节点；只保存节点配置的 SHA-256 指纹、国家代码和检测时间，不保存原始节点密码或出口 IP。名称修改不影响指纹，服务器、账号或主要传输路径改变后不会继承原地区。检测失败时保留旧记录；未检测、缓存过期或匹配不到时沿用名称识别。
+
+该功能在检测后、下一次订阅更新时应用结果；不会持续实时检测。若节点出口会动态变化，应重新检测。可在本地订阅参数后追加 `&geo-debug=1` 查看缓存命中数量。
+
+本地健康检查地址：`http://127.0.0.1:9999/qxgeoip/你的标记/health`，正常应显示 `storage: true` 和 `fetch: true`。退出该功能时，将原订阅地址填回即可；现有订阅无需使用本地中转。
+
+共享代码和发布脚本由 `node Scripts/build-geoip.cjs` 生成，避免分别修改解析器、检测脚本和 backend 中的指纹算法。运行 `node tests/geoip-bridge.cjs` 可复核本地联动测试。
+
+## 更新维护
 
 通过 Sync fork 合并上游更新。出现冲突时，需要同时保留上游的新功能和本仓库的图标覆盖逻辑，并完成测试；不要直接丢弃本仓库修改。
 
