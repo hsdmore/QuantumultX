@@ -77,15 +77,16 @@ sort=🇨🇳>🇭🇰>AI.*JUST.*FOR.*AGENT>🇺🇸>🇩🇪>🇫🇷>🇯🇵>
 
 ```ini
 [http_backend]
-https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-backend.js, tag=本地节点地区助手, path=^/qxgeoip/YOUR_DEVICE_TOKEN_32_CHARS/
+https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-backend.js, tag=本地节点地区助手, path=^/qxgeoip/YOUR_DEVICE_TOKEN_32_CHARS/, enabled=true
 
 [task_local]
 event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-detect.js, tag=识别地区并缓存, img-url=location.fill.viewfinder.system, enabled=true
 ```
 
-4. 保存配置并保持圈 X VPN 开启，在本机 Safari 打开 `http://127.0.0.1:9999/qxgeoip/你的标记/setup/main`。
-5. 在本地页面粘贴原始订阅地址（可以包含原来的 `#emoji=…&rename=…&sort=…`），保存后复制生成的本地地址。编辑原来的这份节点订阅，替换地址，保持 `opt-parser=true`；资源名称和其他选项继续保留。
-6. 更新这份订阅。在需要纠正地区的节点操作菜单中运行“识别地区并缓存”，完成后再更新这份订阅。原英文名称保留，地区图标会按缓存显示。
+4. 保存配置，在圈 X 设置中进入 **HTTP Backend** 页面，点击 **开启 HTTP Backend**，监听地址与端口使用 `127.0.0.1:9999`。这是独立于 VPN 和单条脚本 `enabled=true` 的服务总开关；按钮显示“关闭 HTTP Backend”时表示已开启。更新脚本资源后，保持圈 X VPN 开启。
+5. 在手机 Safari 打开 `http://127.0.0.1:9999/qxgeoip/你的标记/health`，先确认 `storage: true` 和 `fetch: true`，再打开 `http://127.0.0.1:9999/qxgeoip/你的标记/setup/main`。
+6. 在本地页面粘贴原始订阅地址（可以包含原来的 `#emoji=…&rename=…&sort=…`），保存后复制生成的本地地址。编辑原来的这份节点订阅，替换地址，保持 `opt-parser=true`；资源名称和其他选项继续保留。
+7. 更新这份订阅。在需要纠正地区的节点操作菜单中运行“识别地区并缓存”，完成后再更新这份订阅。原英文名称保留，地区图标会按缓存显示。
 
 第二份订阅可用 `setup/free` 等不同代号注册；代号由小写字母、数字、下划线和横线组成。每份本地地址保留各自原有的参数。
 
