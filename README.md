@@ -99,6 +99,7 @@ event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/hea
 本地健康检查地址：`http://127.0.0.1:9999/qxgeoip/你的标记/health`，正常应显示 `storage: true` 和 `fetch: true`。退出该功能时，将原订阅地址填回即可；现有订阅无需使用本地中转。
 
 共享代码和发布脚本由 `node Scripts/build-geoip.cjs` 生成，避免分别修改解析器、检测脚本和 backend 中的指纹算法。运行 `node tests/geoip-bridge.cjs` 可复核本地联动测试。
+本机有 Chrome、Chromium 或 Edge 时，可运行 `node tests/geoip-browser-form.cjs` 检查浏览器表单保存；浏览器路径也可通过 `QX_TEST_BROWSER` 指定。
 
 ## 更新维护
 

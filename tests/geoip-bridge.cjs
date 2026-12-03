@@ -83,6 +83,18 @@ function parse(content, params='emoji=2', cache, link=root+'sub/main', source=pa
   equal(JSON.parse(result.body).storage,true); equal(store.state.size,0,'Health check must remove its temporary key');
   result=await callBackend(request('setup/main'),store);
   ok(result.body.includes('<form')); ok(!result.body.includes('https://private.invalid'));
+  equal(result.headers['Referrer-Policy'],'same-origin','Local form POSTs must retain a usable Origin header');
+  const localForm=prefs();
+  result=await callBackend(request('setup/main',{method:'POST',headers:{Origin:'http://127.0.0.1:9999','Content-Type':'application/x-www-form-urlencoded'},
+    body:'source='+encodeURIComponent('https://private.invalid/sub#emoji=2')}),localForm);
+  equal(result.status,'HTTP/1.1 200 OK','A same-origin browser form must save successfully');
+  equal(localForm.state.size,1);
+  for(const origin of ['https://unrelated.invalid','null','http://127.0.0.1:8888']) {
+    const denied=prefs();
+    result=await callBackend(request('setup/main',{method:'POST',headers:{Origin:origin},body:'source='+encodeURIComponent('https://private.invalid/sub')}),denied);
+    equal(result.status,'HTTP/1.1 403 Forbidden','Unrelated, opaque and different-port origins remain blocked');
+    equal(denied.state.size,0,'A blocked form must not write preferences');
+  }
   result=await callBackend(request('setup/main',{method:'POST',body:'source='+encodeURIComponent('https://private.invalid/sub?token=PRIVATE_SUB_TOKEN#emoji=2&sort=🇺🇸>🇯🇵')}),store);
   equal(result.status,'HTTP/1.1 200 OK');
   ok(result.body.includes('sub/main#emoji=2&amp;sort='));

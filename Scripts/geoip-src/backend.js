@@ -15,7 +15,9 @@
     $done({ status: 'HTTP/1.1 ' + code + ' ' + statuses[code], body: body,
       headers: Object.assign({ 'Content-Type': type || 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store', 'Connection': 'Close', 'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer' }, headers || {}) });
+        // A no-referrer policy makes browser form POSTs send Origin: null.
+        // Keep the local form's origin while withholding referrers from other sites.
+        'Referrer-Policy': 'same-origin' }, headers || {}) });
   }
   function header(name) {
     var values = request.headers || {};
