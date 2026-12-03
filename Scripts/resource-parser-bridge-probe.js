@@ -1,30 +1,61 @@
-/* Temporary read-only native-bridge diagnostic; normal parser follows. */
-(function () {
+/* Temporary read-only environment inventory; normal parser follows unchanged.
+ * Only property names, descriptor kinds and value types are reported.
+ * Discovered members are never invoked; only the diagnostic notification is sent.
+ * No resource values are reported.
+ */
+(function (root) {
   if (typeof $resource !== 'object' || !$resource || !/^(server|uri|unsupported)$/i.test($resource.type || '')) return;
   try {
-    var types = {
-      '$$QTXBase': typeof $$QTXBase,
-      '$QTXBase': typeof $QTXBase,
-      '$QTX_JSVM': typeof $QTX_JSVM,
-      '$task': typeof $task,
-      '$configuration': typeof $configuration,
-      '$prefs': typeof $prefs,
-      'XMLHttpRequest': typeof XMLHttpRequest,
-      'fetch': typeof fetch,
-      'window': typeof window,
-      'webkit': typeof webkit,
-      'require': typeof require,
-      'ObjC': typeof ObjC
+    var known = {"Object":"function","Function":"function","Array":"function","Number":"function","parseFloat":"function","parseInt":"function","Infinity":"number","NaN":"number","undefined":"undefined","Boolean":"function","String":"function","Symbol":"function","Date":"function","Promise":"function","RegExp":"function","Error":"function","AggregateError":"function","EvalError":"function","RangeError":"function","ReferenceError":"function","SyntaxError":"function","TypeError":"function","URIError":"function","globalThis":"object","JSON":"object","Math":"object","Intl":"object","ArrayBuffer":"function","Atomics":"object","Uint8Array":"function","Int8Array":"function","Uint16Array":"function","Int16Array":"function","Uint32Array":"function","Int32Array":"function","BigUint64Array":"function","BigInt64Array":"function","Uint8ClampedArray":"function","Float32Array":"function","Float64Array":"function","DataView":"function","Map":"function","BigInt":"function","Set":"function","Iterator":"function","WeakMap":"function","WeakSet":"function","Proxy":"function","Reflect":"object","FinalizationRegistry":"function","WeakRef":"function","decodeURI":"function","decodeURIComponent":"function","encodeURI":"function","encodeURIComponent":"function","escape":"function","unescape":"function","eval":"function","isFinite":"function","isNaN":"function","console":"object","SuppressedError":"function","DisposableStack":"function","AsyncDisposableStack":"function","Float16Array":"function","SharedArrayBuffer":"function","WebAssembly":"object","$parser":"undefined","GeoIPCountryCache":"undefined","GeoIPRuntime":"undefined","GeoIPCacheHits":"undefined","geoPacket":"undefined","invalidParameter":"undefined","GeoIPCountryForServer":"function","DecodeParameter":"function","firstResourceLine":"undefined","useLinkParameters":"undefined","para":"undefined","para1":"undefined","resourceParams":"undefined","pair":"undefined","separator":"undefined","key":"undefined","KeywordParameter":"function","RegexParameter":"function","assignmentError":"undefined","CompileAssignments":"function","ValidPolicy":"function","retryUserAgent":"undefined","invalidUserAgent":"undefined","agent":"undefined","Pinfo":"undefined","Pin0":"undefined","Pout0":"undefined","Psfilter":"undefined","Preg":"undefined","Pregout":"undefined","Pregdel":"undefined","Phin0":"undefined","Phout0":"undefined","Preplace":"undefined","Pemoji":"undefined","RenameEmojiServers":"undefined","Pdbg":"undefined","Pudp0":"undefined","Ptfo0":"undefined","Prname":"undefined","Psrename":"undefined","Prrname":"undefined","Psuffix":"undefined","Ppolicy":"undefined","Ppolicyset":"undefined","certKey":"undefined","Pcert0":"undefined","Psort0":"undefined","PsortX":"undefined","PsortGroup":"undefined","PTls13":"undefined","notificationOption":"undefined","Pntf0":"undefined","Phide":"undefined","Pb64":"undefined","Pcnt":"undefined","Pcap":"undefined","Pptn":"undefined","Pnptn":"undefined","Pcdn":"undefined","total":"undefined","Pdel":"undefined","typeU":"undefined","Pdst":"undefined","Pfcr":"undefined","Pvia":"undefined","Paead":"undefined","Phost":"undefined","Pcsha256":"undefined","Ppsha256":"undefined","typeQ":"undefined","PRelay":"undefined","PUOT":"undefined","PcheckU":"undefined","typec":"undefined","Pflow":"undefined","PProfile":"undefined","Palpn":"undefined","Pobfs":"undefined","Psession":"undefined","Pmix":"undefined","Pjsonjq":"undefined","TLSCertDomainValue":"function","TLSCertParam":"function","QXNodeField":"function","TLSFromSkipVerify":"function","ProxyOption":"function","TLSFromProxyLine":"function","ProxyTLSHost":"function","TLSHostValue":"function","TLSWebSocketHost":"function","TLSFromURI":"function","HasTLSTransport":"function","PNS":"undefined","HY2Supported":"undefined","MieruSupported":"undefined","nodeFlow":"undefined","ProfileRemoteResources":"function","Finfo":"undefined","manualFlowSummary":"undefined","flowValues":"undefined","flowDate":"undefined","flowTotal":"undefined","flowUsed":"undefined","Rocket_flow":"function","pat":"undefined","patn":"undefined","type0":"undefined","flag":"undefined","resourceError":"undefined","subscriptionURL":"undefined","FailResource":"function","Parser":"function","IsHTML":"function","IsErrorResponse":"function","ResourceAddAction":"function","ResourceRemoteEntry":"function","AddResourceURL":"function","FailInput":"function","ResourceParse":"function","NotifyResource":"function","ShouldNotifyResult":"function","NoticeOmittedLine":"function","NoticeFailureDetails":"function","NotifyNodeResult":"function","SubFlow":"function","FlowExpiry":"function","FlowSummary":"function","FlowCheck":"function","RuleNoteSplit":"function","RuleNoteBody":"function","RuleNoteJoin":"function","RuleNoteMap":"function","CarryRuleChanges":"function","RetainedRuleChanges":"function","RuleNoteOutput":"function","IsRuleMetadata":"function","SubscriptionURL":"function","HttpProxyParts":"function","Type_Check":"function","TagCheck_QX":"function","Add_URL":"function","NoReplace":"function","PatternN":"function","Pattern":"function","Capitalize":"function","titleCase":"function","type_prefix":"function","type_suffix":"function","getnode_type":"function","type_handle":"function","index_handle":"function","emoji_prefix_handle":"function","getnode_emoji":"function","tag_handle":"function","URI_TAG":"function","ServerRelay":"function","rawtest":"function","ToRaw":"function","CDN":"function","HOST_Handle":"function","OBFS_Handle":"function","Session_Handle":"function","SHA256_Handle":"function","ALPNValue":"function","ALPN_Handle":"function","IsMapLocalInline":"function","MapLocalInline2QX":"function","Mock2QXReject":"function","LegacyMapLocal2QX":"function","IsJsonJQRewrite":"function","JsonJQRewrite2QX":"function","ShadowrocketReject":"function","SCP2QX":"function","SGMD2QX":"function","Rewrite_Filter":"function","MergeRewriteHostnames":"function","Rcheck":"function","Rule_Handle":"function","SplitRuleFields":"function","UnquoteRuleField":"function","NormalizeRulePolicy":"function","DomainRegexRejectPattern":"function","Rule_Policy":"function","IsRuleHostname":"function","RuleListEntry":"function","policy_sets":"function","filter_set":"function","ReplaceReg":"function","param":"function","Reality_Handle":"function","Subs2QX":"function","AeadVmess":"function","TLS_Check":"function","QX_TLS":"function","SIP2QuanX":"function","HPS2QX":"function","VQ2QX":"function","VR2QX":"function","S5R2QX":"function","Socks2QX":"function","V2QX":"function","Fobfs":"function","Dot2":"function","ToDot":"function","FilterRuleRegex":"function","Scheck":"function","Filter":"function","FilterScript":"function","SSR2QX":"function","HY2Type":"function","HY2LineKind":"function","MieruLineKind":"function","ExtendedNodeLine":"function","ExtendedClashType":"function","NodeSubscriptionPayload":"function","DecodeNodeSubscription":"function","ExtendedClashSnippet":"function","FlowNodeRecords":"function","ClashSourceRecords":"function","NodeSkip":"function","NodeTransportSkip":"function","NodeInvalid":"function","NodeBool":"function","NodeVerifyName":"function","NodePin":"function","NodeFields":"function","NodeQuery":"function","HY2URI":"function","HY2Surge":"function","HY2Clash":"function","IsBareIPv6":"function","HY2QuanX":"function","NodeSafeValue":"function","NodePort":"function","NodeHostname":"function","IsIPv4":"function","NodeHost":"function","LegacyNodeValue":"function","HY2Serialize":"function","HY2Convert":"function","MieruURI":"function","MieruClash":"function","MieruQuanX":"function","MieruSerialize":"function","MieruConvert":"function","Anytls2QX":"function","VL2QX":"function","TJ2QX":"function","joinx":"function","SS2QX":"function","SSD2QX":"function","QXFix":"function","isQuanX":"function","RewritePatternQuoteFix":"function","RuleNoticeLabel":"function","NotifyRuleResult":"function","RuleFailureGroups":"function","isQuanXRewrite":"function","QXSort":"function","ToTag":"function","ToTagR":"function","shuffle":"function","Sort_NodeGroups":"function","SortNodeName":"function","SortNaturalName":"function","Sort_KWD":"function","MixArr":"function","DelReg":"function","Rename":"function","RenameScript":"function","emoji_del":"function","rename_emoji_pattern":"function","rename_emoji":"function","CountryEmojiNamePattern":"function","BuildCountryEmojiRules":"function","MatchCountryEmoji":"function","QXGeoIPHelpers":"function","get_emoji":"function","emoji_handle":"function","Surge2QX":"function","SCT2QX":"function","SSS2QX":"function","SVmess2QX":"function","isSurge":"function","paraCheck":"function","Strojan2QX":"function","SATS2QX":"function","Shttp2QX":"function","SS52QX":"function","IsLoonNode":"function","Loon2QX":"function","LoonTJ2QX":"function","LoonSS2QX":"function","LoonSSR2QX":"function","LoonVL2QX":"function","LoonTLS2QX":"function","ValidateClashNode":"function","ClashProviderNodes":"function","Clash2QX":"function","ClashNameFix":"function","ClashReality":"function","ClashTLSCert":"function","ClashWebSocketHost":"function","ClashUDP":"function","CSS2QX":"function","CSSR2QX":"function","CV2QX":"function","CT2QX":"function","CTLS2QX":"function","CH2QX":"function","CS52QX":"function","CVL2QX":"function","XUDP":"function","XTFO":"function","UOT":"function","Base64Code":"function","YAML":"function","Tools":"function","AND":"function","OR":"function","NOT":"function"};
+    var has = Object.prototype.hasOwnProperty;
+    function describe(object, key) {
+      var d = Object.getOwnPropertyDescriptor(object, key);
+      if (!d) return 'missing';
+      return has.call(d, 'value') ? typeof d.value : 'accessor';
+    }
+    function ownMembers(object, limit) {
+      var names = Object.getOwnPropertyNames(object).sort();
+      return {count:names.length, members:names.slice(0,limit).map(function(key) {
+        return key + ':' + describe(object,key);
+      }), truncated:names.length > limit};
+    }
+    function objectInfo(object) {
+      var info = ownMembers(object,128), p = Object.getPrototypeOf(object);
+      info.prototypes = [];
+      for (var depth=0; p && depth<3; depth++,p=Object.getPrototypeOf(p)) {
+        if (p === Object.prototype) { info.prototypes.push('Object.prototype'); break; }
+        if (p === Function.prototype) { info.prototypes.push('Function.prototype'); continue; }
+        info.prototypes.push(ownMembers(p,64));
+      }
+      return info;
+    }
+    var all = Object.getOwnPropertyNames(root).sort();
+    var globals = {}, objects = {}, inspected = 0;
+    all.forEach(function(key) {
+      var type = describe(root,key);
+      // Keep every $-prefixed export, plus anything differing from the baseline.
+      if (key.charAt(0) !== '$' && key !== 'console' && has.call(known,key) && known[key] === type) return;
+      globals[key] = type;
+      var d = Object.getOwnPropertyDescriptor(root,key);
+      if (inspected >= 24 || !d || !has.call(d,'value') || !d.value || d.value === root || (type !== 'object' && type !== 'function')) return;
+      inspected++;
+      try { objects[key] = objectInfo(d.value); } catch (error) { objects[key] = {inspection:'unavailable'}; }
+    });
+    var p = Object.getPrototypeOf(root);
+    var report = {
+      probe:'qx-parser-environment-inventory-20261204',context:'resource-parser',
+      globalOwnCount:all.length,
+      baselineExcluded:all.length-Object.keys(globals).length,
+      globals:globals,objects:objects,
+      globalPrototype:p ? objectInfo(p) : null,
+      explicitTypes:{'$iCloud':typeof $iCloud,'$$QTXBase':typeof $$QTXBase,'$QTXBase':typeof $QTXBase,'$QTX_JSVM':typeof $QTX_JSVM},
+      objectDetailsTruncated:inspected >= 24
     };
-    var report = {probe:'qx-parser-native-bridge-20261204',context:'resource-parser',types:types};
-    if (typeof $$QTXBase !== 'undefined' && $$QTXBase) report.doubleDollarBaseKeys = Object.getOwnPropertyNames($$QTXBase).slice(0,80);
-    if (typeof $QTXBase !== 'undefined' && $QTXBase) report.singleDollarBaseKeys = Object.getOwnPropertyNames($QTXBase).slice(0,80);
-    if (typeof $done === 'function') report.doneFunctionText = Function.prototype.toString.call($done).slice(0,500);
-    if (typeof $notify === 'function') $notify('圈 X 内部桥接探针','只报告接口类型；继续正常解析',JSON.stringify(report,null,2));
+    if (typeof $notify === 'function') $notify('圈 X 全局接口清点','只报告接口名称和类型；正常解析继续',JSON.stringify(report,null,2));
   } catch (error) {
-    // A diagnostic failure must not stop the normal parser below.
+    // Diagnostic failure must not stop the normal parser below.
   }
-})();
+})(this);
 
 /** 
 ☑️ 资源解析器 ©DONG  ⟦2026-12-03⟧
