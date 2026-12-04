@@ -1,0 +1,202 @@
+'use strict';
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const repo = path.resolve(__dirname, '..');
+const read = name => fs.readFileSync(path.join(repo, name), 'utf8');
+// Public RFC 8032 test seed, not the user's local signing secret.
+const seed = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
+const testKey = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
+const productionKey = JSON.parse(read('Scripts/geoip-live-src/public-key.json')).publicKey;
+const fixture = source => source.split(productionKey).join(testKey);
+const parser = fixture(read('Scripts/resource-parser.js'));
+const rewrite = fixture(read('Scripts/geoip-live-rewrite.js'))
+  .replace("throw Error('parse')", "throw Error(JSON.stringify(result))")
+  .replace("}).catch(function () { error('自动地区检测未完成", "}).catch(function (reason) { console.log(reason.stack); error('自动地区检测未完成");
+const original = execFileSync('git', ['show', '368113c:Scripts/resource-parser.js'], {cwd:repo, encoding:'utf8', maxBuffer:2e6});
+let checks = 0;
+const equal = (a,b,message) => {assert.deepEqual(a,b,message); checks++;};
+const ok = (a,message) => {assert.ok(a,message); checks++;};
+const plain = value => JSON.parse(JSON.stringify(value));
+const url = 'https://subscription.example/api/sub?token=PRIVATE_SUB_TOKEN';
+const row = (host, name, extra='') => `shadowsocks=${host}:443, method=aes-128-gcm, password=PRIVATE_NODE_PASSWORD${extra}, tag=${name}`;
+const decode = result => Buffer.from(result.content || '', 'base64').toString('utf8');
+const tags = result => decode(result).split('\n').filter(Boolean).map(line=>line.split('tag=')[1]);
+function native(content, params='emoji=2', ua='', source=parser, tag='My Subscription', extra={}) {
+  const done=[],notices=[];
+  const context = vm.createContext({$resource:{link:url+(params?'#'+params:''),content,type:'server',tag,user_agent:ua,...extra},
+    $environment:{version:'Quantumult X build973'},$notify:(...args)=>notices.push(args),
+    $done:value=>{done.push(plain(value));return value;},console:{log(){}}});
+  const completion = vm.runInContext(source,context,{timeout:6000});
+  equal(done.length,1,'native parser returns exactly once');
+  equal(plain(completion),done[0],'native evaluateScript completion remains its result');
+  return {result:done[0],context,notices};
+}
+const utility = native(row('sample.example','Sample')).context;
+const live = vm.runInContext('QXGeoIPLive()',utility);
+const helper = vm.runInContext('QXGeoIPHelpers()',utility);
+const publicOnly = vm.runInContext('QXGeoIPSignature().sign.keyPair.fromSeed(QXGeoIPLive().fromHex("'+seed+'")).publicKey',utility);
+equal(live.hex(publicOnly),testKey,'RFC 8032 public key');
+for(const text of ['', '节点 🇺🇸 🧠', 'A'.repeat(12345)]) equal(plain(live.parse(live.stringify({text}))),{text});
+const idRow = row('route.example','US');
+ok(live.identity(idRow));
+equal(live.identity(idRow),live.identity(idRow.replace('tag=US','tag=🇯🇵 New name')));
+for(const change of [s=>s.replace('aes-128-gcm','chacha20-ietf-poly1305'),s=>s.replace('PRIVATE_NODE_PASSWORD','OTHER'),
+  s=>s.replace('route.example','other.example'),s=>s.replace(':443',':8443'),s=>s.replace(', tag=',', obfs=ws, obfs-uri=/new, tag=')]) {
+  ok(live.identity(idRow)!==live.identity(change(idRow)),'connection changes get a new identity');
+}
+equal(live.identity(idRow),live.identity(idRow.replace(', tag=',', udp-relay=true, fast-open=false, tag=')));
+equal(live.identity('invalid'),'');
+const quoted = 'shadowsocks=quoted.example:443, method=aes-128-gcm, password="quoted,tag=still-password", tag=Actual name';
+equal(live.nodes(quoted)[0].tag,'Actual name','quoted tag-like password text is not a tag');
+ok(live.identity(quoted)!==live.identity(quoted.replace('still-password','changed')));
+function store() {
+  const values=new Map(),writes=[];
+  return {values,writes,api:{valueForKey:key=>values.get(key)||null,
+    setValueForKey:(value,key)=>{values.set(key,value);writes.push([key,value]);return true;},removeValueForKey:key=>values.delete(key)}};
+}
+function harness(raw, {params='emoji=2', info='upload=100;download=200;total=10000;expire=1900000000', countries={}}={}) {
+  const prefs=store(),registered=new Map(),calls=[],notices=[],logs=[];
+  let body=raw, failSource=false, geoFailure=false, geoHang=false, redirectTo='', active=0, maximum=0;
+  let settings={seed,notify:'1'};
+  async function handle(ua='',requestExtra={}) {
+    const done=[],timers=new Set();let resolve;
+    const finished=new Promise(yes=>{resolve=yes;});
+    const context=vm.createContext({$request:{url,method:'GET',headers:{'User-Agent':ua||'Quantumult X/973',Authorization:'PRIVATE_SOURCE_AUTH',Cookie:'PRIVATE_COOKIE','X-API-Key':'PRIVATE_EXTRA_AUTH'},...requestExtra},
+      $environment:{sourcePath:'https://scripts.example/geoip-live-rewrite.js',variables:settings},$prefs:prefs.api,
+      setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);timers.add(timer);return timer;},clearTimeout:timer=>{timers.delete(timer);clearTimeout(timer);},
+      $notify:(...args)=>notices.push(args), console:{log:(...args)=>logs.push(args)},
+      $done:value=>{done.push(plain(value));resolve(plain(value));},
+      $task:{fetch:async request=>{
+        calls.push(plain(request));
+        if(request.url.startsWith('https://api.ip.sb/')) {
+          ok(!request.headers.Authorization&&!request.headers.Cookie,'no subscription credentials to GeoIP service');
+          ok(typeof request.opts.policy==='string'&&registered.has(request.opts.policy),'only registered exact tags may be measured');
+          active++;maximum=Math.max(maximum,active);
+          await new Promise(yes=>setTimeout(yes,2)); active--;
+          if(geoFailure)throw Error('PRIVATE_NATIVE_ERROR');
+          if(geoHang)return new Promise(()=>{});
+          const entry=registered.get(request.opts.policy),country=countries[entry.id]||'US';
+          return {statusCode:200,body:JSON.stringify({country_code:country,ip:'PRIVATE_EXIT_IP'})};
+        }
+        ok(!request.url.includes('#'),'no fragments upstream');
+        ok(!request.headers['User-Agent'].includes(live.PREFIX),'handshake metadata is never sent upstream');
+        equal(request.headers['X-QX-Geo-Internal'],'1','recursive fetch bypass marker');
+        if(failSource)throw Error('PRIVATE_SOURCE_ERROR');
+        if(redirectTo&&request.url===url) return {statusCode:302,headers:{Location:redirectTo},body:''};
+        return {statusCode:200,headers:{'subscription-userinfo':info,'Content-Type':'text/html; charset=utf-8'},body};
+      }}});
+    try {
+      vm.runInContext(rewrite,context,{timeout:6000});
+      const result=await Promise.race([finished,new Promise((_,no)=>{const timer=setTimeout(()=>no(Error('rewrite timeout')),10000);timers.add(timer);})]);
+      await new Promise(yes=>setImmediate(yes));equal(done.length,1,'rewrite completes exactly once');return result;
+    } finally {for(const timer of timers)clearTimeout(timer);}
+  }
+  async function update(nextParams=params) {
+    const first=await handle();
+    equal(first.status,'HTTP/1.1 200 OK');
+    const initial=native(first.body,nextParams);
+    let result=initial.result, ua=result.retry&&result.retry.user_agent;
+    if(ua) {
+      ok(ua.startsWith(live.PREFIX),'one native UA retry carries only local metadata');
+      const second=await handle(ua);
+      equal(second.status,'HTTP/1.1 200 OK',JSON.stringify(logs));
+      result=native(second.body,nextParams,ua).result;
+      ok(!result.retry,'no second native retry');
+    }
+    ok(!result.error,JSON.stringify(result));
+    registered.clear();
+    for(const node of live.nodes(decode(result)))registered.set(node.tag,plain(node));
+    return result;
+  }
+  return {prefs,registered,calls,notices,logs,handle,update,
+    setBody:value=>{body=value;},setSettings:value=>{settings={...settings,...value};},
+    failSource:value=>{failSource=value;},failGeo:value=>{geoFailure=value;},hangGeo:value=>{geoHang=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
+}
+(async()=>{
+  let h=harness(row('us.example','AI JUST FOR AGENT'));
+  let first=await h.update();equal(tags(first),['🏴‍☠️ AI JUST FOR AGENT']);
+  equal(h.calls.filter(c=>c.opts&&c.opts.policy).length,0,'new nodes are not falsely detected through another policy');
+  let second=await h.update();equal(tags(second),['🇺🇸 AI JUST FOR AGENT'],'second update displays the actual flag');
+  equal(h.calls.filter(c=>c.opts&&c.opts.policy).map(c=>c.opts.policy),['🏴‍☠️ AI JUST FOR AGENT']);
+  let third=await h.update();equal(tags(third),['🇺🇸 AI JUST FOR AGENT']);
+  equal(h.calls.filter(c=>c.opts&&c.opts.policy).at(-1).opts.policy,'🇺🇸 AI JUST FOR AGENT','flag change updates next exact routing tag');
+  for(const secret of ['PRIVATE_NODE_PASSWORD','PRIVATE_SUB_TOKEN','PRIVATE_SOURCE_AUTH','PRIVATE_COOKIE','PRIVATE_EXIT_IP',seed]) {
+    ok(!JSON.stringify(h.prefs.writes).includes(secret),'only hashes and final names persisted');
+    ok(!JSON.stringify([h.notices,h.logs]).includes(secret),'no credentials or IP in logs/notifications');
+  }
+  h.failGeo(true);equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT'],'network failure never guesses or uses stale country');
+  h.failGeo(false);equal(tags(await h.update()),['🇺🇸 AI JUST FOR AGENT']);
+  h.setBody(row('new-route.example','AI JUST FOR AGENT'));equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT'],'changed endpoint needs registration');
+  equal(tags(await h.update()),['🇺🇸 AI JUST FOR AGENT']);
+  h.setBody(row('new-route.example','AI JUST FOR AGENT',', obfs=ws, obfs-uri=/different'));
+  equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT'],'changed route needs registration');
+
+  const jp=row('jp.example','US PublicNET 10'),us=row('us2.example','JP PrivateNET 02');
+  const countries={[live.identity(jp)]:'JP',[live.identity(us)]:'US'};
+  h=harness(jp+'\n'+us,{countries});await h.update();
+  equal(tags(await h.update('emoji=2&sort=🇺🇸>🇯🇵')),['🇺🇸 JP PrivateNET 02','🇯🇵 US PublicNET 10'],'exit measurements override misleading names and drive sorting');
+  equal(tags(await h.update('emoji=2&rename=US%20PublicNET%2010@🧠%20Same%20Name&sort=🧠>🇺🇸')),['🧠 Same Name','🇺🇸 JP PrivateNET 02'],'manual rename remains strongest');
+  equal(tags(await h.update('emoji=2&rename=US%20PublicNET%2010@🧠%20Same%20Name&sort=🧠>🇺🇸')),['🧠 Same Name','🇺🇸 JP PrivateNET 02'],'rename is not applied twice');
+  const vless='vless=vless.example:443, password=11223344-5566-7788-99aa-bbccddeeff00, obfs=reality, tls-host=example.com, reality-base64-pubkey=TESTKEY, tag=AI JUST FOR AGENT';
+  h=harness(vless);equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT']);
+  equal(tags(await h.update()),['🇺🇸 AI JUST FOR AGENT'],'VLESS real-node mapping');
+  equal(tags(await h.update('emoji=2&rename=AI%20JUST%20FOR%20AGENT@🇯🇵%20AI%20JUST%20FOR%20AGENT')),['🇯🇵 AI JUST FOR AGENT'],'manual flag has no duplicate real flag');
+  const uri='ss://'+Buffer.from('aes-128-gcm:PRIVATE_NODE_PASSWORD').toString('base64')+'@uri.example:443#Original%20Name';
+  for(const input of [uri,Buffer.from(uri).toString('base64'),
+    'proxies:\n  - name: YAML Name\n    type: ss\n    server: yaml.example\n    port: 443\n    cipher: aes-128-gcm\n    password: PRIVATE_NODE_PASSWORD']) {
+    h=harness(input);equal(tags(await h.update()).length,1);ok(tags(await h.update())[0].startsWith('🇺🇸 '),'URI/Base64/Clash input obtains actual flag');
+  }
+
+  const tw=row('tw.example','Any name');h=harness(tw,{countries:{[live.identity(tw)]:'TW'}});await h.update();
+  equal(tags(await h.update('emoji=1')),['🇹🇼 Any name']);equal(tags(await h.update('emoji=2')),['🇨🇳 Any name']);
+  h=harness(row('off.example','JP Name'));equal(tags(await h.update('emoji=0')),['JP Name']);
+  equal(h.calls.length,1,'emoji=0 has no extra retry or detection');
+  equal(tags(await h.update('emoji=-1')),['JP Name']);
+  h=harness(row('ua.example','Unknown'));await h.update('emoji=2&user-agent=CustomAgent%2F1');
+  equal(h.calls.filter(c=>!c.opts.policy).at(-1).headers['User-Agent'],'CustomAgent/1','UA parameter shares the single retry');
+  await h.update('emoji=2&UA=1');ok(h.calls.some(c=>c.headers['User-Agent'].startsWith('Shadowrocket/')));
+  h=harness('<html>Ordinary website</html>');const webpage=await h.handle();equal(webpage.body,'<html>Ordinary website</html>');equal(h.prefs.writes.length,0);
+  equal(webpage.headers['Content-Type'],'text/html; charset=utf-8','ordinary webpage content type is preserved');
+
+  h=harness(row('headers.example','One'));h.redirect('https://another.example/new');await h.handle();
+  const redirected=h.calls.find(c=>c.url==='https://another.example/new');
+  ok(redirected&&!redirected.headers.Authorization&&!redirected.headers.Cookie&&!redirected.headers['X-API-Key'],'cross-origin redirects strip credentials');
+  h=harness(row('errors.example','One'));h.failSource(true);equal((await h.handle()).status,'HTTP/1.1 502 Subscription Response');
+  h=harness(row('nonce.example','One'));equal((await h.handle(live.PREFIX+live.stringify({nonce:'0'.repeat(32),params:'emoji=2',tag:'My Subscription',ua:''}))).status,'HTTP/1.1 502 Subscription Response');equal(h.calls.length,0);
+  h=harness(row('bypass.example','One'));equal(await h.handle('',{headers:{'X-QX-Geo-Internal':'1'}}),{});equal(h.calls.length,0);
+  h=harness(row('seed.example','One'));h.setSettings({seed:'0'.repeat(64)});equal((await h.handle()).status,'HTTP/1.1 502 Subscription Response');equal(h.calls.length,0);
+
+  const raw=row('packet.example','JP Packet'), now=Math.floor(Date.now()/1000);
+  let packet={stage:'prepare',source:live.source(url),at:now,nonce:'a'.repeat(32),content:raw};
+  let signed=live.seal(packet,seed);ok(native(signed).result.retry);
+  const spoof=JSON.parse(signed);spoof.signature='A'.repeat(86);ok(native(JSON.stringify(spoof)).result.error,'forged payload cannot cause fragment disclosure');
+  for(const value of [{...packet,source:'0'.repeat(64)},{...packet,at:now-400}])ok(native(live.seal(value,seed)).result.error,'wrong source/stale packets rejected');
+  packet={...packet,stage:'result',params:helper.sha256('emoji=2'),tag:helper.sha256('My Subscription'),result:{content:Buffer.from(raw).toString('base64')}};
+  equal(decode(native(live.seal(packet,seed)).result),raw,'signed final result is returned without processing a second time');
+  ok(native(live.seal(packet,seed),'emoji=1').result.error,'changed URL parameters invalidate a final result');
+
+  const many=Array.from({length:13},(_,i)=>row('node'+i+'.example','JP PublicNET '+String(i+1).padStart(2,'0'))).join('\n');
+  h=harness(many);await h.update('emoji=2&rename=@$index%20&sort=🇺🇸>🇯🇵&sortx=1');
+  const manyResult=await h.update('emoji=2&rename=@$index%20&sort=🇺🇸>🇯🇵&sortx=1');
+  equal(tags(manyResult).length,13);ok(tags(manyResult).every(tag=>tag.includes('🇺🇸')));ok(h.max()<=4,'bounded concurrency');
+  const queried=h.calls.filter(c=>c.opts.policy).map(c=>c.opts.policy);equal(new Set(queried).size,13,'indexed tags route to each previous node exactly once');
+  h=harness(row('timeout.example','One'));await h.update();h.setSettings({nodeTimeout:1500});h.hangGeo(true);
+  equal(tags(await h.update()),['🏴‍☠️ One'],'a never-settling lookup completes with unknown, not a false flag');
+
+  // Unwrapped resource behavior, including rrname and filtering, stays identical.
+  const examples=[['emoji=2'],['emoji=1'],['emoji=-1'],['emoji=2&rrname=JP@FR'],['emoji=2&rename=JP@🧠%20Node'],
+    ['emoji=2&out=PrivateNET&sort=🇺🇸>🇯🇵&sort-group=PublicNET>PrivateNET&sortx=1'],['emoji=2&rename=@$index%20']];
+  for(const [params] of examples) {
+    const fixtureRaw=[row('a.example','JP PublicNET 10'),row('b.example','US PrivateNET 02'),row('c.example','AI JUST FOR AGENT')].join('\n');
+    equal(native(fixtureRaw,params).result,native(fixtureRaw,params,'',original).result,'ordinary parser regression: '+params);
+  }
+  const installParams='replace=QXGEO_SEED@'+seed+'+QXGEO_HOST_PATTERN@'+encodeURIComponent('subscription\\.example')+
+    '+'+encodeURIComponent('qxgeo-subscription\\.invalid')+'@subscription.example';
+  const snippet=native(read('Scripts/geoip-live.snippet'),installParams,'',parser,'Install',{type:'rewrite'}).result;
+  ok(!snippet.error,'generated rewrite resource parses successfully');
+  ok(snippet.content.includes('hostname = subscription.example')||snippet.content.includes('hostname=subscription.example'));
+  ok(!/QXGEO_SEED|QXGEO_HOST_PATTERN|qxgeo-subscription/.test(snippet.content),'all local installation placeholders substituted');
+  equal((snippet.content.match(/#seed=/g)||[]).length,2,'both rules retain their script URL fragment');
+  console.log('PASS: '+checks+' live integration assertions; real-node registration/second-update flags, privacy, retries, rename, sorting and baseline parser behavior.');
+})().catch(error=>{console.error(error.stack);process.exitCode=1;});

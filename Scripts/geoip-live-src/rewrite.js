@@ -1,0 +1,211 @@
+/* Scheme 2: a new node is imported first; a later update queries its registered
+ * tag. No strategy selection, node configuration or original URL is changed.
+ * Install as script-analyze-echo-response, with the internal-header exclusion.
+ */
+(function () {
+  var live = QXGeoIPLive(), helpers = QXGeoIPHelpers();
+  var DEMO = 'http://example.com/?qx_geoip_live_demo=1';
+  var STORE = 'qx.geoip.live.v2.', DEMO_KEY = STORE + 'demo';
+  var finished = false, timers = [], started = Date.now();
+  function cancel(timer) { if (typeof clearTimeout === 'function') clearTimeout(timer); }
+  function finish(value) {
+    if (finished) return;
+    finished = true;
+    timers.forEach(cancel);
+    $done(value);
+  }
+  function deadline(promise, ms) {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var timer = setTimeout(function () { if (!settled) { settled = true; reject(Error('timeout')); } }, ms);
+      timers.push(timer);
+      Promise.resolve(promise).then(function (value) {
+        if (!settled) { settled = true; cancel(timer); resolve(value); }
+      }, function () { if (!settled) { settled = true; cancel(timer); reject(Error('fetch')); } });
+    });
+  }
+  function header(headers, key) {
+    var found = Object.keys(headers || {}).find(function (name) { return name.toLowerCase() === key; });
+    return found ? String(headers[found]) : '';
+  }
+  function variables() {
+    var result = Object.create(null);
+    var environment = typeof $environment === 'object' && $environment ? $environment : {};
+    var path = String(environment.sourcePath || '');
+    live.fragment(path).split('&').forEach(function (item) {
+      var at = item.indexOf('=');
+      if (at > 0) { try { result[item.slice(0, at)] = decodeURIComponent(item.slice(at + 1)); } catch (ignore) {} }
+    });
+    Object.keys(environment.variables || {}).forEach(function (key) { result[key] = environment.variables[key]; });
+    return result;
+  }
+  function read(key) { try { return JSON.parse($prefs.valueForKey(key) || 'null'); } catch (ignore) { return null; } }
+  function write(key, value) { if (!$prefs.setValueForKey(JSON.stringify(value), key)) throw Error('storage'); }
+  function response(body, headers, status, modified) {
+    var result = {};
+    Object.keys(headers || {}).forEach(function (name) {
+      if (!/^(content-length|content-encoding|transfer-encoding|connection)$/i.test(name) &&
+          !(modified && /^(content-type|etag|last-modified)$/i.test(name))) result[name] = headers[name];
+    });
+    if (modified) {
+      result['Content-Type'] = 'text/plain; charset=utf-8';
+      result['Cache-Control'] = 'no-store';
+    }
+    return {body: body, headers: result, status: 'HTTP/1.1 ' + status + (status === 200 ? ' OK' : ' Subscription Response')};
+  }
+  function error(message) {
+    // A fixed error preserves existing imported nodes. Never echo credentials,
+    // URL, response body, policy names or native error messages to logs/UI.
+    finish(response(JSON.stringify({error: message}), {}, 502, true));
+  }
+  var request = typeof $request === 'object' && $request ? $request : {};
+  var url = String(request.url || '').split('#')[0];
+  if (!/^https?:\/\/[^\s#]+$/i.test(url) || String(request.method || 'GET').toUpperCase() !== 'GET') { finish({}); return; }
+  if (header(request.headers, 'x-qx-geo-internal') === '1') { finish({}); return; }
+  if (typeof $task !== 'object' || !$task || typeof $task.fetch !== 'function' ||
+      typeof $prefs !== 'object' || !$prefs || typeof setTimeout !== 'function') { error('自动地区检测的脚本环境不完整。'); return; }
+  var settings = variables(), seed = String(settings.seed || '');
+  try {
+    // Verify configuration before fetching or accepting a retry marker.
+    live.seal({test: true}, seed);
+  } catch (ignore) { error('自动地区检测尚未配置本机签名密钥。'); return; }
+  var now = Math.floor(Date.now() / 1000), source = live.source(url);
+  var pendingKey = STORE + 'pending.' + source;
+  var snapshotKey = STORE + 'snapshot.' + source;
+  var ua = header(request.headers, 'user-agent'), retry = null;
+  var pending = read(pendingKey);
+  if (!Array.isArray(pending)) pending = [];
+  pending = pending.filter(function (item) { return item && typeof item.at === 'number' && item.at >= now - 300 && item.at <= now + 60; }).slice(-8);
+  try {
+    if (ua.indexOf(live.PREFIX) === 0) {
+      retry = live.readRetry(ua);
+      if (!pending.some(function (item) { return item.nonce === retry.nonce; })) throw Error('nonce');
+      pending = pending.filter(function (item) { return item.nonce !== retry.nonce; });
+      write(pendingKey, pending);
+    }
+  } catch (ignore) { error('自动地区检测的更新握手已失效，请重新更新订阅。'); return; }
+  var sourceHeaders = {};
+  Object.keys(request.headers || {}).forEach(function (name) {
+    if (!/^(host|content-length|connection|transfer-encoding|accept-encoding|if-none-match|if-modified-since|range|user-agent|x-qx-geo-internal)$/i.test(name)) sourceHeaders[name] = request.headers[name];
+  });
+  sourceHeaders['User-Agent'] = retry ? (retry.ua || 'Quantumult-X-GeoIP-Subscription/2') : (ua || 'Quantumult-X-GeoIP-Subscription/2');
+  sourceHeaders['X-QX-Geo-Internal'] = '1';
+  sourceHeaders['Cache-Control'] = 'no-cache';
+  var sourceBudget = Number(settings.sourceTimeout) || 10000;
+  sourceBudget = Math.min(20000, Math.max(2000, sourceBudget));
+  function origin(value) { var match = value.match(/^(https?):\/\/([^/]+)/i); return match ? match[1].toLowerCase() + '://' + match[2].toLowerCase() : ''; }
+  function redirect(base, value) {
+    if (/^https?:\/\//i.test(value)) return value;
+    var root = origin(base);
+    if (/^\/\//.test(value)) return base.split(':')[0] + ':' + value;
+    if (value.charAt(0) === '/') return root + value;
+    if (value.charAt(0) === '?') return base.split('?')[0] + value;
+    return base.split('?')[0].replace(/[^/]*$/, '') + value;
+  }
+  function download(target, headers, depth) {
+    if (url === DEMO) {
+      var demo = $prefs.valueForKey(DEMO_KEY);
+      if (typeof demo !== 'string' || !live.identity(demo)) return Promise.reject(Error('demo'));
+      return Promise.resolve({statusCode: 200, headers: {}, body: demo});
+    }
+    return deadline(Promise.resolve().then(function () { return $task.fetch({url: target, method: 'GET', headers: headers,
+      opts: {redirection: false, 'auto-cookie': false}, timeout: sourceBudget}); }), sourceBudget).then(function (value) {
+      if (!value || typeof value.body !== 'string') throw Error('source');
+      if ([301,302,303,307,308].indexOf(Number(value.statusCode)) !== -1) {
+        var location = header(value.headers, 'location');
+        if (!location || depth >= 3 || /[\r\n\x00]/.test(location)) throw Error('redirect');
+        var next = redirect(target, location), nextHeaders = {};
+        if (!/^https?:\/\/[^\s#]+$/i.test(next) || (/^https:/i.test(target) && !/^https:/i.test(next))) throw Error('redirect');
+        Object.keys(headers).forEach(function (key) {
+          if (origin(next) === origin(target) || /^(user-agent|accept|accept-language|cache-control|x-qx-geo-internal)$/i.test(key)) nextHeaders[key] = headers[key];
+        });
+        return download(next, nextHeaders, depth + 1);
+      }
+      return value;
+    });
+  }
+  function parse(raw, info, params, tag, countries) {
+    var result = QXGeoIPParse({link: url + (params ? '#' + params : ''), content: raw, info: info, tag: tag,
+      type: 'server', user_agent: 'QXGeoIPInternal/2', __qx_geoip_live_plan: {countries: countries || {}}},
+      {version: 'Quantumult X build' + (retry ? retry.build : 973)});
+    if (!result || result.retry || result.error || typeof result.content !== 'string' || !Array.isArray(result.geoipNodes) ||
+        (result.content && !result.geoipNodes.length)) throw Error('parse');
+    return result;
+  }
+  function seal(stage, raw, info, nonce, result) {
+    var packet = {stage: stage, source: source, at: Math.floor(Date.now() / 1000), nonce: nonce, content: raw, info: info};
+    if (result) {
+      packet.params = helpers.sha256(retry.params); packet.tag = helpers.sha256(retry.tag);
+      packet.result = {content: result.content};
+      if (result.info !== undefined) packet.result.info = result.info;
+    }
+    return live.seal(packet, seed);
+  }
+  function snapshotNodes(value) {
+    var entries = Object.create(null), tags = Object.create(null);
+    if (!value || value.version !== 2 || typeof value.at !== 'number' || value.at < now - 30 * 86400 ||
+        value.at > now + 60 || !Array.isArray(value.nodes)) return entries;
+    value.nodes.slice(0, 512).forEach(function (node) {
+      if (!node || !/^[0-9a-f]{64}$/.test(node.id) || typeof node.tag !== 'string' || !node.tag || node.tag.length > 512 ||
+          /[\r\n\x00]/.test(node.tag) || /^(direct|reject|proxy)$/i.test(node.tag)) return;
+      if (tags[node.tag] && tags[node.tag] !== node.id) { entries[tags[node.tag]] = ''; entries[node.id] = ''; return; }
+      tags[node.tag] = node.id;
+      if (!Object.prototype.hasOwnProperty.call(entries, node.id)) entries[node.id] = node.tag;
+    });
+    return entries;
+  }
+  function detect(nodes, previous) {
+    var countries = Object.create(null), seen = Object.create(null), queue = [];
+    nodes.forEach(function (node) {
+      if (previous[node.id] && !seen[node.id]) { seen[node.id] = true; queue.push({id: node.id, tag: previous[node.id]}); }
+    });
+    var workers = Math.min(4, queue.length), at = 0, successes = 0;
+    var nodeBudget = Math.min(12000, Math.max(1500, Number(settings.nodeTimeout) || 6500));
+    var totalBudget = Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
+    var until = Date.now() + totalBudget;
+    function worker() {
+      if (finished || at >= queue.length || Date.now() >= until) return Promise.resolve();
+      var node = queue[at++];
+      return deadline(Promise.resolve().then(function () { return $task.fetch({url: 'https://api.ip.sb/geoip', method: 'GET',
+        headers: {'User-Agent': 'Quantumult-X-GeoIP-Live/2', 'Accept': 'application/json', 'Cache-Control': 'no-cache'},
+        opts: {policy: node.tag, redirection: false, 'auto-cookie': false}, timeout: nodeBudget}); }), Math.min(nodeBudget, Math.max(1, until - Date.now()))).then(function (reply) {
+        if (!reply || Number(reply.statusCode) !== 200 || typeof reply.body !== 'string' || reply.body.length > 65536) return;
+        var value = JSON.parse(reply.body), code = helpers.country(value.country_code);
+        if (code) { countries[node.id] = code; successes++; }
+      }).catch(function () {}).then(worker);
+    }
+    var promises = [];
+    for (var i = 0; i < workers; i++) promises.push(worker());
+    return Promise.all(promises).then(function () { return {countries: countries, measured: successes, candidates: queue.length}; });
+  }
+  download(url, sourceHeaders, 0).then(function (reply) {
+    var status = Number(reply.statusCode);
+    if (status !== 200 || reply.body.length > live.MAX_BODY) { finish(response(reply.body, reply.headers, status || 502)); return; }
+    var raw = reply.body, info = header(reply.headers, 'subscription-userinfo');
+    if (!retry) {
+      // A normal webpage is passed through; only recognizable server resources
+      // are wrapped. This does not remove the need for an appropriate MitM scope.
+      try { parse(raw, info, '', '', {}); }
+      catch (ignore) { finish(response(raw, reply.headers, 200)); return; }
+      var nonce = helpers.sha256(seed + String(Date.now()) + String(Math.random())).slice(0, 32);
+      pending.push({nonce: nonce, at: now}); write(pendingKey, pending.slice(-8));
+      finish(response(seal('prepare', raw, info, nonce), reply.headers, 200, true));
+      return;
+    }
+    var plan = parse(raw, info, retry.params, retry.tag, {});
+    var previous = snapshotNodes(read(snapshotKey));
+    return detect(plan.geoipNodes, previous).then(function (detected) {
+      var final = parse(raw, info, retry.params, retry.tag, detected.countries);
+      var prior = read(snapshotKey);
+      if (!prior || !prior.at || prior.at <= now) {
+        write(snapshotKey, {version: 2, at: now, nodes: final.geoipNodes});
+      }
+      var body = seal('result', raw, info, retry.nonce, final);
+      if (String(settings.notify) !== '0') {
+        try { $notify('节点地区检测', '已识别 ' + detected.measured + ' / ' + final.geoipNodes.length + ' 个节点',
+          '新节点需先导入，下次更新时检测；未识别显示 🏴‍☠️，rename 手动图标优先。'); } catch (ignore) {}
+      }
+      finish(response(body, reply.headers, 200, true));
+    });
+  }).catch(function () { error('自动地区检测未完成，已有订阅节点保留。请稍后重试。'); });
+})();
