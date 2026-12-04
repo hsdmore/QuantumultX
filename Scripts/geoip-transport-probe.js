@@ -16,6 +16,13 @@
   inspect('TCPSocket', function () { return typeof TCPSocket; });
   inspect('UDPSocket', function () { return typeof UDPSocket; });
   inspect('Socket', function () { return typeof Socket; });
+  inspect('Worker', function () { return typeof Worker; });
+  inspect('SharedWorker', function () { return typeof SharedWorker; });
+  inspect('Blob', function () { return typeof Blob; });
+  inspect('URL.createObjectURL', function () { return typeof URL === 'function' ? typeof URL.createObjectURL : 'undefined'; });
+  inspect('MessageChannel', function () { return typeof MessageChannel; });
+  inspect('window', function () { return typeof window; });
+  inspect('document', function () { return typeof document; });
   inspect('ReadableStream', function () { return typeof ReadableStream; });
   inspect('TextEncoder', function () { return typeof TextEncoder; });
   inspect('TextDecoder', function () { return typeof TextDecoder; });
