@@ -1,0 +1,9 @@
+{
+  "name": "方案1节点测试",
+  "description": "在手机本地检查策略组内的节点传输类型，并尝试通过一个兼容的 VLESS WS/WSS 节点查询出口地区。节点配置不上传、不显示、不持久保存；认证只发给该节点自身，地区查询服务只看到出口。尚未支持 Reality，不修改现有节点或策略。",
+  "task": [
+    {
+      "config": "event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-first-probe.js?v=1, tag=方案1节点测试, img-url=network.system, enabled=true"
+    }
+  ]
+}
