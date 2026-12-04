@@ -212,7 +212,7 @@
       var body = seal('result', raw, info, retry.nonce, final);
       if (String(settings.notify) !== '0') {
         try { $notify('节点地区检测', '已识别 ' + detected.measured + ' / ' + final.geoipNodes.length + ' 个节点',
-          '新节点需先导入，下次更新时检测；未识别显示 🏴‍☠️，rename 手动图标优先。'); } catch (ignore) {}
+          '未检测成功时沿用节点名称识别；新节点下次更新时检测。rename 手动图标优先。'); } catch (ignore) {}
       }
       finish(response(body, reply.headers, 200, true));
     });

@@ -125,7 +125,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
     ok(!JSON.stringify(h.prefs.writes).includes(secret),'only hashes and final names persisted');
     ok(!JSON.stringify([h.notices,h.logs]).includes(secret),'no credentials or IP in logs/notifications');
   }
-  h.failGeo(true);equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT'],'network failure never guesses or uses stale country');
+  h.failGeo(true);equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT'],'name fallback stays unknown when there is no country in the name');
   h.failGeo(false);equal(tags(await h.update()),['🇺🇸 AI JUST FOR AGENT']);
   h.setBody(row('new-route.example','AI JUST FOR AGENT'));equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT'],'changed endpoint needs registration');
   equal(tags(await h.update()),['🇺🇸 AI JUST FOR AGENT']);
@@ -134,10 +134,23 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
 
   const jp=row('jp.example','US PublicNET 10'),us=row('us2.example','JP PrivateNET 02');
   const countries={[live.identity(jp)]:'JP',[live.identity(us)]:'US'};
-  h=harness(jp+'\n'+us,{countries});await h.update();
+  h=harness(jp+'\n'+us,{countries});
+  equal(tags(await h.update()),['🇺🇸 US PublicNET 10','🇯🇵 JP PrivateNET 02'],'first import uses the original country-name rules');
+  equal(h.calls.filter(c=>c.opts.policy).length,0,'first-import name flags do not masquerade as measured exits');
   equal(tags(await h.update('emoji=2&sort=🇺🇸>🇯🇵')),['🇺🇸 JP PrivateNET 02','🇯🇵 US PublicNET 10'],'exit measurements override misleading names and drive sorting');
+  h.failGeo(true);
+  equal(tags(await h.update('emoji=2&sort=🇺🇸>🇯🇵')),['🇺🇸 US PublicNET 10','🇯🇵 JP PrivateNET 02'],'failed detection uses name rules rather than stale measured countries');
+  h.failGeo(false);
   equal(tags(await h.update('emoji=2&rename=US%20PublicNET%2010@🧠%20Same%20Name&sort=🧠>🇺🇸')),['🧠 Same Name','🇺🇸 JP PrivateNET 02'],'manual rename remains strongest');
   equal(tags(await h.update('emoji=2&rename=US%20PublicNET%2010@🧠%20Same%20Name&sort=🧠>🇺🇸')),['🧠 Same Name','🇺🇸 JP PrivateNET 02'],'rename is not applied twice');
+  const legacy=row('migration.example','US Old Baseline');h=harness(legacy);await h.update();
+  const oldTag='🏴‍☠️ US Old Baseline', oldId=live.identity(legacy);
+  for(const [key,value] of h.prefs.values)if(key.includes('.snapshot.')){
+    const snapshot=JSON.parse(value);snapshot.nodes[0].tag=oldTag;h.prefs.values.set(key,JSON.stringify(snapshot));
+  }
+  h.registered.clear();h.registered.set(oldTag,{id:oldId,tag:oldTag});
+  equal(tags(await h.update()),['🇺🇸 US Old Baseline'],'old unknown-icon snapshots still route to their previous registered tag');
+  equal(h.calls.filter(c=>c.opts.policy).at(-1).opts.policy,oldTag);
   const vless='vless=vless.example:443, password=11223344-5566-7788-99aa-bbccddeeff00, obfs=reality, tls-host=example.com, reality-base64-pubkey=TESTKEY, tag=AI JUST FOR AGENT';
   h=harness(vless);equal(tags(await h.update()),['🏴‍☠️ AI JUST FOR AGENT']);
   equal(tags(await h.update()),['🇺🇸 AI JUST FOR AGENT'],'VLESS real-node mapping');
@@ -157,7 +170,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   equal(h.calls.filter(c=>!c.opts.policy).at(-1).headers['User-Agent'],'CustomAgent/1','UA parameter shares the single retry');
   await h.update('emoji=2&UA=1');ok(h.calls.some(c=>c.headers['User-Agent'].startsWith('Shadowrocket/')));
   h=harness(request=>request.headers['User-Agent']==='Stash'?row('ua-gated.example','UA-gated Node'):'<html><title>Please use Stash</title></html>');
-  equal(tags(await h.update()),['🏴‍☠️ UA-gated Node'],'upstream automatic UA retry shares the GeoIP handshake');
+  equal(tags(await h.update()),['🇺🇦 UA-gated Node'],'automatic UA retry also preserves the original name fallback');
   equal(tags(await h.update()),['🇺🇸 UA-gated Node'],'UA-gated source obtains actual flag on second update');
   equal(h.calls.filter(c=>!c.opts.policy).map(c=>c.headers['User-Agent']),['Quantumult X/973','Stash','Quantumult X/973','Stash'],'one native retry per update');
   h=harness('<html><title>Please use Stash</title></html>');
@@ -191,8 +204,8 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   const manyResult=await h.update('emoji=2&rename=@$index%20&sort=🇺🇸>🇯🇵&sortx=1');
   equal(tags(manyResult).length,13);ok(tags(manyResult).every(tag=>tag.includes('🇺🇸')));ok(h.max()<=4,'bounded concurrency');
   const queried=h.calls.filter(c=>c.opts.policy).map(c=>c.opts.policy);equal(new Set(queried).size,13,'indexed tags route to each previous node exactly once');
-  h=harness(row('timeout.example','One'));await h.update();h.setSettings({nodeTimeout:1500});h.hangGeo(true);
-  equal(tags(await h.update()),['🏴‍☠️ One'],'a never-settling lookup completes with unknown, not a false flag');
+  h=harness(row('timeout.example','US Timeout 01'));await h.update();h.setSettings({nodeTimeout:1500});h.hangGeo(true);
+  equal(tags(await h.update()),['🇺🇸 US Timeout 01'],'a never-settling lookup completes with the original name fallback');
 
   // Unwrapped resource behavior, including rrname and filtering, stays identical.
   const examples=[['emoji=2'],['emoji=1'],['emoji=-1'],['emoji=2&rrname=JP@FR'],['emoji=2&rename=JP@🧠%20Node'],

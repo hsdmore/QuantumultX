@@ -630,7 +630,7 @@ var invalidParameter = false
 function GeoIPCountryForServer(server) {
   if (GeoIPLiveRuntime) {
     var liveCode = QXGeoIPHelpers().country(GeoIPLiveCountries[GeoIPLiveRuntime.identity(server)])
-    return liveCode || "__LIVE_UNKNOWN__"
+    return liveCode
   }
   if (!GeoIPRuntime) return ""
   var key = GeoIPRuntime.identity(server)
@@ -5952,10 +5952,8 @@ function QXGeoIPLive() {
 //为节点名添加 emoji
 function get_emoji(emojip, sname, forcedEmoji, detectedCountry) {
    if (forcedEmoji) { return [sname.trim(), forcedEmoji]; }
-   var liveUnknown = detectedCountry === "__LIVE_UNKNOWN__";
    var detectedFlag = GeoIPLiveRuntime ? QXGeoIPHelpers().flag(detectedCountry, emojip) :
      GeoIPRuntime ? GeoIPRuntime.flag(detectedCountry, emojip) : "";
-   if (liveUnknown) detectedFlag = "🏴‍☠️";
 
    if (!detectedFlag && !get_emoji.countryRules) {
    var Lmoji = { 
