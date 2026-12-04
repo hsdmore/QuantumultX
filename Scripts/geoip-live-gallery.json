@@ -1,6 +1,6 @@
 {
   "name": "自动换旗测试",
-  "description": "方案 2 的首次手机验证：从一个可用节点准备本地测试副本，节点密码只留在手机。需要配套辅助重写和更新后的资源解析器。",
+  "description": "方案 2 的单节点测试：从一个可用节点准备本地测试副本，节点密码只留在手机。需要配套辅助重写和更新后的资源解析器。",
   "task": [
     {
       "config": "event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-live-demo.js, tag=准备自动换旗测试, img-url=location.fill.viewfinder.system, enabled=true"
