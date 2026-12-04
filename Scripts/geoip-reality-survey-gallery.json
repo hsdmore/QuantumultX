@@ -1,0 +1,9 @@
+{
+  "name": "Reality 模板前提检查",
+  "description": "只在手机内存中比较 Reality 节点设置，显示相同设置的分组数量。无网络检测，不改节点、策略、DNS 或缓存，不保存或输出密码、公钥、节点名、服务器地址。结果只用于判断后续实验是否值得做，并不代表首次换旗已实现。",
+  "task": [
+    {
+      "config": "event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-live-src/reality-survey.js?v=1, tag=Reality 模板前提检查, img-url=checklist.system, enabled=true"
+    }
+  ]
+}
