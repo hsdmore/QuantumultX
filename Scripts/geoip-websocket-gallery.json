@@ -1,0 +1,9 @@
+{
+  "name": "方案1连接测试",
+  "description": "验证 WebSocket 能否收发数据。仅向公开回显服务发送一段临时测试文字，不读取节点配置、订阅或密码，不修改现有策略。",
+  "task": [
+    {
+      "config": "event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-websocket-probe.js?v=1, tag=方案1连接测试, img-url=network.system, enabled=true"
+    }
+  ]
+}
