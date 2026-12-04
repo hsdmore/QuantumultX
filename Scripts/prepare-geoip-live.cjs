@@ -17,7 +17,7 @@ const publicKey = Buffer.from(nacl.sign.keyPair.fromSeed(Buffer.from(config.seed
 fs.writeFileSync(privatePath, JSON.stringify(config, null, 2) + '\n');
 fs.writeFileSync(path.join(__dirname, 'geoip-live-src/public-key.json'), JSON.stringify({publicKey}, null, 2) + '\n');
 const raw = 'https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/';
-const script = raw + 'geoip-live-rewrite.js#seed=' + config.seed;
+const script = raw + 'geoip-live-rewrite.js?v=20261205-country-name-order#seed=' + config.seed;
 const hostPattern = config.hosts.map(value => {
   if (typeof value !== 'string' || !/^[a-z0-9.-]+$/i.test(value)) throw Error('Invalid subscription hostname');
   return value.replace(/\./g, '\\.');
