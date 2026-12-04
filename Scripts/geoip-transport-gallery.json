@@ -1,0 +1,9 @@
+{
+  "name": "方案1接口检查",
+  "description": "只显示普通脚本里的网络接口类型；不联网、不读写文件、不读取节点配置、不修改代理设置。用于确认能否继续研究 WS/WSS 节点的首次导入检测。",
+  "task": [
+    {
+      "config": "event-interaction https://raw.githubusercontent.com/hsdmore/QuantumultX/refs/heads/master/Scripts/geoip-transport-probe.js?v=1, tag=方案1接口检查, img-url=magnifyingglass.system, enabled=true"
+    }
+  ]
+}
