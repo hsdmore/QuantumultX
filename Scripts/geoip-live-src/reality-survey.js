@@ -3,7 +3,8 @@
  * Descriptions and comparison keys live only in this invocation's memory.
  */
 function QXRealityTemplateSurvey() {
-  var groups = Object.create(null), skipped = Object.create(null);
+  var groups = Object.create(null), skipped = Object.create(null), variants = Object.create(null);
+  ['port', 'password', 'publicKey', 'shortId', 'sni', 'vision', 'other'].forEach(function (key) { variants[key] = Object.create(null); });
   var checked = 0, reality = 0, eligible = 0, ipv4 = 0, domain = 0, ipv6 = 0;
   function skip(reason) { skipped[reason] = (skipped[reason] || 0) + 1; }
   function fields(line) {
@@ -55,6 +56,12 @@ function QXRealityTemplateSurvey() {
         if (host.split('.').some(function (part) { return Number(part) > 255; })) { skip('INVALID_ENDPOINT'); return; }
         ipv4++;
       } else domain++;
+      var core = {port: String(Number(endpoint[2])), password: f.password,
+        publicKey: f['reality-base64-pubkey'], shortId: f['reality-hex-shortid'] || '',
+        sni: JSON.stringify([f['obfs-host'] || '', f['tls-host'] || '']), vision: f['vless-flow'] || ''};
+      var excluded = ['vless', 'tag', 'password', 'reality-base64-pubkey', 'reality-hex-shortid', 'obfs-host', 'tls-host', 'vless-flow'];
+      core.other = JSON.stringify(Object.keys(f).sort().filter(function (key) { return excluded.indexOf(key) < 0; }).map(function (key) { return [key, f[key]]; }));
+      Object.keys(core).forEach(function (key) { variants[key][core[key]] = true; });
       // Compare all settings strictly, except display label and server address.
       // Port, UUID, Reality public key/short ID, SNI, Vision, and unknown future
       // settings all remain part of the comparison. Never output this key.
@@ -68,12 +75,35 @@ function QXRealityTemplateSurvey() {
   }
   function result() {
     var sizes = Object.keys(groups).map(function (key) { return groups[key]; }).sort(function (a, b) { return b - a; });
+    var distinct = {};
+    Object.keys(variants).forEach(function (key) { distinct[key] = Object.keys(variants[key]).length; });
     // Counts only. No descriptors, credentials, entry IPs/domains, tags or hashes.
     return {checked: checked, reality: reality, comparable: eligible, templateGroups: sizes.length,
       largestGroup: sizes[0] || 0, groupSizes: sizes, ipv4Endpoints: ipv4,
-      domainEndpoints: domain, ipv6Endpoints: ipv6, skipped: skipped};
+      domainEndpoints: domain, ipv6Endpoints: ipv6, skipped: skipped, distinct: distinct};
   }
   return {add: add, result: result};
+}
+
+function QXRealitySurveyMessage(report) {
+  var status = {SURVEY_ONLY: '检查完成', PARTIAL: '部分完成', TIMEOUT: '检查超时', NO_API: '无法使用检查接口',
+    API_ERROR: '读取失败', NO_NODES: '没有找到可检查的节点'};
+  var d = report.distinct || {}, lines = [status[report.outcome] || '检查结果',
+    '已检查 ' + report.checked + ' 个；可比较 ' + report.comparable + ' 个',
+    '相同设置分组：' + report.templateGroups + ' 组',
+    '最大一组：' + report.largestGroup + ' 个节点',
+    '入口地址：IPv4 ' + report.ipv4Endpoints + '，域名 ' + report.domainEndpoints + '，IPv6 ' + report.ipv6Endpoints];
+  if (report.comparable) {
+    lines.push('不同设置数量（不显示具体值）：',
+      '端口 ' + d.port + '；密码 ' + d.password + '；公钥 ' + d.publicKey,
+      'short ID ' + d.shortId + '；SNI ' + d.sni + '；Vision ' + d.vision,
+      '其他设置 ' + d.other);
+  }
+  var skipped = Object.keys(report.skipped || {}).reduce(function (sum, key) { return sum + report.skipped[key]; }, 0);
+  if (skipped || report.apiUnavailable) lines.push('跳过 ' + skipped + ' 个；读取失败 ' + (report.apiUnavailable || 0) + ' 个');
+  if (report.limited) lines.push('仅检查前 128 个候选节点');
+  lines.push('仅比较设置，尚未验证连接。');
+  return lines.join('\n');
 }
 
 (function () {
@@ -82,10 +112,10 @@ function QXRealityTemplateSurvey() {
   function finish(outcome) {
     if (finished) return;
     finished = true; timers.forEach(function (timer) { clearTimeout(timer); });
-    var report = survey.result(); report.probe = 'qx-reality-template-survey-v1'; report.outcome = outcome;
+    var report = survey.result(); report.probe = 'qx-reality-template-survey-v2'; report.outcome = outcome;
     report.requested = requested; report.apiUnavailable = unavailable; report.limited = limited;
     report.evidence = 'Settings comparison only; no connection/DNS/configuration changes; template reuse not yet verified';
-    $done({title: 'Reality 模板前提检查', message: JSON.stringify(report, null, 2)});
+    $done({title: 'Reality 模板前提检查', message: QXRealitySurveyMessage(report)});
   }
   function api(action, content) {
     return new Promise(function (resolve, reject) {
