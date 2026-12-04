@@ -160,6 +160,54 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   h.failGeo(false);
   equal(tags(await h.update('emoji=2&geoip-name=1&rename=DE%20PublicNET%2004@DE%20Manual%2004')),['🇦🇹 DE Manual 04'],'manual rename text has priority over automatic name sync');
   equal(tags(await h.update('emoji=2&geoip-name=1&rename=DE%20PublicNET%2004@🧠%20DE%20PublicNET%2004')),['🧠 DE PublicNET 04'],'manual rename icon and full name stay intact');
+
+  // The user's protocol-label cleanup must not count as an explicit new name.
+  const cleanupParams='emoji=2&rename=[V]☠️+FR%20PublicNET01@FR%20PublicNET%2001'+
+    '+AI%20JUST%20FOR%20AGENT@🧠%20AI%20JUST%20FOR%20AGENT'+
+    '&sort=🇨🇳>🇭🇰>🧠>🇺🇸>🇩🇪>🇫🇷>🇯🇵>🇸🇬&sort-group=PublicNET>PrivateNET&sortx=1&geoip-name=1';
+  for(const name of ['[V]DE PublicNET 04','[V] DE PublicNET 04','🇩🇪 [V] DE PublicNET 04',
+    '[V][V]DE PublicNET 04','DE PublicNET 04']) {
+    const input=row('cleanup.example',name),id=live.identity(input);
+    equal(tags(native(input,cleanupParams,'',parser,'Cleanup Test',{
+      __qx_geoip_live_plan:{countries:{[id]:'AT'}}
+    }).result),['🇦🇹 AT PublicNET 04'],'deletion-only rename permits country sync: '+name);
+  }
+  const cleanupInput=row('cleanup-explicit.example','[V] DE PublicNET 04');
+  for(const rename of ['[V]☠️+DE%20PublicNET%2004@DE%20Manual%2004',
+    'DE%20PublicNET%2004@DE%20Manual%2004+[V]☠️']) {
+    equal(tags(native(cleanupInput,'emoji=2&geoip-name=1&rename='+rename,'',parser,'Cleanup Test',{
+      __qx_geoip_live_plan:{countries:{[live.identity(cleanupInput)]:'AT'}}
+    }).result),['🇦🇹 DE Manual 04'],'explicit text rename still wins before or after cleanup');
+  }
+  equal(tags(native(cleanupInput,'emoji=2&geoip-name=1&rename=[V]☠️+DE%20PublicNET%2004@🧠%20DE%20PublicNET%2004',
+    '',parser,'Cleanup Test',{__qx_geoip_live_plan:{countries:{[live.identity(cleanupInput)]:'AT'}}}).result),
+    ['🧠 DE PublicNET 04'],'explicit icon override still wins after cleanup');
+  equal(tags(native(cleanupInput,cleanupParams.replace('&geoip-name=1',''),'',parser,'Cleanup Test',{
+    __qx_geoip_live_plan:{countries:{[live.identity(cleanupInput)]:'AT'}}
+  }).result),['🇦🇹 DE PublicNET 04'],'disabled country sync retains original cleanup behavior');
+  equal(tags(native(de4,'emoji=2&geoip-name=1&rename=DE☠️','',parser,'Cleanup Test',{
+    __qx_geoip_live_plan:{countries:{[live.identity(de4)]:'AT'}}
+  }).result),['🇦🇹 PublicNET 04'],'explicitly deleted country codes are not reinserted');
+  const cleanupRows=[row('cleanup-de4.example','[V] DE PublicNET 04'),
+    row('cleanup-de2.example','[V] DE PublicNET 02'),row('cleanup-fr.example','[V]FR PublicNET01'),
+    row('cleanup-ai.example','[V]AI JUST FOR AGENT'),row('cleanup-de1.example','[V] DE PublicNET 01'),
+    row('cleanup-de3.example','[V] DE PublicNET 03')].join('\n');
+  const cleanupCountries=Object.fromEntries(live.nodes(cleanupRows).map(node=>[node.id,
+    node.tag.endsWith('04')?'AT':node.tag.includes('FR')?'FR':node.tag.includes('AI')?'US':'DE']));
+  h=harness(cleanupRows,{countries:cleanupCountries});
+  await h.update(cleanupParams);
+  const cleanedSecond=await h.update(cleanupParams);
+  equal(tags(cleanedSecond),['🧠 AI JUST FOR AGENT','🇩🇪 DE PublicNET 01','🇩🇪 DE PublicNET 02',
+    '🇩🇪 DE PublicNET 03','🇦🇹 AT PublicNET 04','🇫🇷 FR PublicNET 01'],
+    'exact user parameters combine cleanup, manual AI icon, country correction and original sorting');
+  equal(tags(await h.update(cleanupParams)),tags(cleanedSecond),'cleanup fix survives a third live update');
+  equal(h.calls.filter(call=>call.opts&&call.opts.policy&&call.opts.policy.includes('PublicNET 04')).at(-1).opts.policy,
+    '🇦🇹 AT PublicNET 04','corrected cleanup tag is used for the next exact node lookup');
+  const cleanupReality='vless=cleanup-reality.example:443, password=11223344-5566-7788-99aa-bbccddeeff00, '+
+    'obfs=reality, tls-host=example.com, reality-base64-pubkey=TESTKEY, tag=[V] DE PublicNET 04';
+  equal(tags(native(cleanupReality,cleanupParams,'',parser,'Cleanup Test',{
+    __qx_geoip_live_plan:{countries:{[live.identity(cleanupReality)]:'AT'}}
+  }).result),['🇦🇹 AT PublicNET 04'],'VLESS Reality labels use the same cleanup and country-name fix');
   const namingCases=[
     ['DE PublicNET 04','AT','🇦🇹 AT PublicNET 04'],
     ['JP PrivateNET 02','US','🇺🇸 US PrivateNET 02'],

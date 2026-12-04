@@ -1498,11 +1498,7 @@ function ResourceParse(body, routingRules) {
       if (Preplace.length) nodes = ReplaceReg(nodes, Preplace)
       if (Prname) {
         Prn = Prname;
-        nodes = nodes.map(function (node) {
-          var renamed = Rename(node);
-          if (PGeoIPName && SortNodeName(renamed) !== SortNodeName(node)) GeoIPManualNameServers[renamed] = true;
-          return renamed;
-        });
+        nodes = nodes.map(Rename);
       }
       if (Pemoji) nodes = emoji_handle(nodes, Pemoji)
       if (Psuffix == 1 || Psuffix == -1) nodes = nodes.map(Psuffix == 1 ? type_suffix : type_prefix)
@@ -5535,12 +5531,14 @@ function DelReg(content) {
 function Rename(str) {
     var server = str;
     var renameEmoji = null;
+    var manualNameChange = false;
     if (server.indexOf("tag=") != -1) {
         hd = server.split("tag=")[0] // 非 name 部分
         name = server.split("tag=")[1].split(",")[0].trim() // name 部分
         tail = server.split("tag=")[1].split(",").length <=1 ? "" : server.split("tag=")[1].split(name)[1]
         for (var i = 0; i < Prn.length; i++) {
             var previousName = name;
+            var deletionOnly = false;
             nname = Prn[i].split("@")[1] ? decodeURIComponent(Prn[i].split("@")[1]) : Prn[i].split("@")[1];
             oname = Prn[i].split("@")[0] ? decodeURIComponent(Prn[i].split("@")[0]) : Prn[i].split("@")[0];
             if (oname && nname) { //重命名
@@ -5554,6 +5552,7 @@ function Rename(str) {
             } else if (nname && oname == "") {//后缀
                 name = name.trim() + nname
             } else if (oname && oname.indexOf("☠️") != -1) { //删除特定字符，多字符用.连接
+                deletionOnly = true;
                 hh = Dot2(oname.slice(0, oname.length - 2)).split(".") //符号.的特殊处理
                 for (j = 0; j < hh.length; j++) {
                     var nn = escapeRegExp(ToDot(hh[j]))
@@ -5565,6 +5564,9 @@ function Rename(str) {
             } else {
                 name = name
             }
+            // Deleting a fragment (for example [V]☠️) is cleanup, not an
+            // explicit replacement name. Only rename records this priority.
+            if (PGeoIPName && Prn === Prname && name !== previousName && !deletionOnly) manualNameChange = true;
             // 仅 rename 可覆盖图标；rrname 共用此函数但不启用覆盖。
             if (Prn === Prname && (name !== previousName || (oname && previousName.indexOf(oname) !== -1) || (oname && nname === "")) && (Pemoji == 1 || Pemoji == 2)) {
                 var emojiOverride = rename_emoji(name, oname && nname === "" ? oname : nname);
@@ -5577,6 +5579,7 @@ function Rename(str) {
         }
       // 多条 rename 后再记录最终名称，后续普通文字替换不会丢失覆盖。
       if (renameEmoji && name.indexOf(renameEmoji) !== -1) { RenameEmojiServers[nserver] = renameEmoji; }
+      if (manualNameChange) { GeoIPManualNameServers[nserver] = true; }
       return nserver
     } else {
       return server
