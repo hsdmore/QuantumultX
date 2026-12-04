@@ -72,14 +72,16 @@
   var now = Math.floor(Date.now() / 1000), source = live.source(url);
   var pendingKey = STORE + 'pending.' + source;
   var snapshotKey = STORE + 'snapshot.' + source;
-  var ua = header(request.headers, 'user-agent'), retry = null;
+  var ua = header(request.headers, 'user-agent'), retry = null, originalUA = '';
   var pending = read(pendingKey);
   if (!Array.isArray(pending)) pending = [];
   pending = pending.filter(function (item) { return item && typeof item.at === 'number' && item.at >= now - 300 && item.at <= now + 60; }).slice(-8);
   try {
     if (ua.indexOf(live.PREFIX) === 0) {
       retry = live.readRetry(ua);
-      if (!pending.some(function (item) { return item.nonce === retry.nonce; })) throw Error('nonce');
+      var matching = pending.find(function (item) { return item.nonce === retry.nonce; });
+      if (!matching) throw Error('nonce');
+      originalUA = typeof matching.ua === 'string' ? matching.ua : '';
       pending = pending.filter(function (item) { return item.nonce !== retry.nonce; });
       write(pendingKey, pending);
     }
@@ -88,7 +90,7 @@
   Object.keys(request.headers || {}).forEach(function (name) {
     if (!/^(host|content-length|connection|transfer-encoding|accept-encoding|if-none-match|if-modified-since|range|user-agent|x-qx-geo-internal)$/i.test(name)) sourceHeaders[name] = request.headers[name];
   });
-  sourceHeaders['User-Agent'] = retry ? (retry.ua || 'Quantumult-X-GeoIP-Subscription/2') : (ua || 'Quantumult-X-GeoIP-Subscription/2');
+  sourceHeaders['User-Agent'] = retry ? (retry.ua || originalUA || 'Quantumult-X-GeoIP-Subscription/2') : (ua || 'Quantumult-X-GeoIP-Subscription/2');
   sourceHeaders['X-QX-Geo-Internal'] = '1';
   sourceHeaders['Cache-Control'] = 'no-cache';
   var sourceBudget = Number(settings.sourceTimeout) || 10000;
@@ -124,10 +126,13 @@
       return value;
     });
   }
-  function parse(raw, info, params, tag, countries) {
-    var result = QXGeoIPParse({link: url + (params ? '#' + params : ''), content: raw, info: info, tag: tag,
-      type: 'server', user_agent: 'QXGeoIPInternal/2', __qx_geoip_live_plan: {countries: countries || {}}},
+  function inspect(raw, info, params, tag, countries, firstAttempt) {
+    return QXGeoIPParse({link: url + (params ? '#' + params : ''), content: raw, info: info, tag: tag,
+      type: 'server', user_agent: firstAttempt ? '' : 'QXGeoIPInternal/2', __qx_geoip_live_plan: {countries: countries || {}}},
       {version: 'Quantumult X build' + (retry ? retry.build : 973)});
+  }
+  function parse(raw, info, params, tag, countries) {
+    var result = inspect(raw, info, params, tag, countries, false);
     if (!result || result.retry || result.error || typeof result.content !== 'string' || !Array.isArray(result.geoipNodes) ||
         (result.content && !result.geoipNodes.length)) throw Error('parse');
     return result;
@@ -183,12 +188,16 @@
     if (status !== 200 || reply.body.length > live.MAX_BODY) { finish(response(reply.body, reply.headers, status || 502)); return; }
     var raw = reply.body, info = header(reply.headers, 'subscription-userinfo');
     if (!retry) {
-      // A normal webpage is passed through; only recognizable server resources
-      // are wrapped. This does not remove the need for an appropriate MitM scope.
+      // Normal browser pages pass through. A QX request requiring automatic UA
+      // retry must be wrapped before native spends its one retry, so the retry
+      // can also carry the original parser parameters locally.
       try { parse(raw, info, '', '', {}); }
-      catch (ignore) { finish(response(raw, reply.headers, 200)); return; }
+      catch (ignore) {
+        var candidate = /Quantumult(?:%20|[ _-])?X(?:[ /]|$)/i.test(ua) && inspect(raw, info, '', '', {}, true);
+        if (!candidate || !candidate.retry) { finish(response(raw, reply.headers, 200)); return; }
+      }
       var nonce = helpers.sha256(seed + String(Date.now()) + String(Math.random())).slice(0, 32);
-      pending.push({nonce: nonce, at: now}); write(pendingKey, pending.slice(-8));
+      pending.push({nonce: nonce, at: now, ua: sourceHeaders['User-Agent']}); write(pendingKey, pending.slice(-8));
       finish(response(seal('prepare', raw, info, nonce), reply.headers, 200, true));
       return;
     }

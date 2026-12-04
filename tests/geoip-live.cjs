@@ -84,7 +84,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
         equal(request.headers['X-QX-Geo-Internal'],'1','recursive fetch bypass marker');
         if(failSource)throw Error('PRIVATE_SOURCE_ERROR');
         if(redirectTo&&request.url===url) return {statusCode:302,headers:{Location:redirectTo},body:''};
-        return {statusCode:200,headers:{'subscription-userinfo':info,'Content-Type':'text/html; charset=utf-8'},body};
+        return {statusCode:200,headers:{'subscription-userinfo':info,'Content-Type':'text/html; charset=utf-8'},body:typeof body==='function'?body(request):body};
       }}});
     try {
       vm.runInContext(rewrite,context,{timeout:6000});
@@ -156,7 +156,17 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   h=harness(row('ua.example','Unknown'));await h.update('emoji=2&user-agent=CustomAgent%2F1');
   equal(h.calls.filter(c=>!c.opts.policy).at(-1).headers['User-Agent'],'CustomAgent/1','UA parameter shares the single retry');
   await h.update('emoji=2&UA=1');ok(h.calls.some(c=>c.headers['User-Agent'].startsWith('Shadowrocket/')));
-  h=harness('<html>Ordinary website</html>');const webpage=await h.handle();equal(webpage.body,'<html>Ordinary website</html>');equal(h.prefs.writes.length,0);
+  h=harness(request=>request.headers['User-Agent']==='Stash'?row('ua-gated.example','UA-gated Node'):'<html><title>Please use Stash</title></html>');
+  equal(tags(await h.update()),['🏴‍☠️ UA-gated Node'],'upstream automatic UA retry shares the GeoIP handshake');
+  equal(tags(await h.update()),['🇺🇸 UA-gated Node'],'UA-gated source obtains actual flag on second update');
+  equal(h.calls.filter(c=>!c.opts.policy).map(c=>c.headers['User-Agent']),['Quantumult X/973','Stash','Quantumult X/973','Stash'],'one native retry per update');
+  h=harness('<html><title>Please use Stash</title></html>');
+  const noAuto=await h.handle();const disabled=native(noAuto.body,'emoji=2&UA=0').result;
+  ok(disabled.error&&!disabled.retry,'UA=0 does not spend the GeoIP handshake on a failed import');
+  equal(h.calls.length,1);
+  h=harness(row('default-ua.example','Default Agent'));await h.update();
+  equal(h.calls.filter(c=>!c.opts.policy).map(c=>c.headers['User-Agent']),['Quantumult X/973','Quantumult X/973'],'no override preserves the original request UA');
+  h=harness('<html>Ordinary website</html>');const webpage=await h.handle('',{headers:{'User-Agent':'Mozilla/5.0 Safari/605.1.15'}});equal(webpage.body,'<html>Ordinary website</html>');equal(h.prefs.writes.length,0);
   equal(webpage.headers['Content-Type'],'text/html; charset=utf-8','ordinary webpage content type is preserved');
 
   h=harness(row('headers.example','One'));h.redirect('https://another.example/new');await h.handle();

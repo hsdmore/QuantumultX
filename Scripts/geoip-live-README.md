@@ -40,7 +40,7 @@ node Scripts/build-geoip-live.cjs
 
 源订阅下载失败或最终解析失败时返回错误，不用空订阅覆盖现有节点。仅接受本机签名的本地包装；签名不匹配不会触发携带 `#` 参数的重试。内部源站请求移除本地握手信息并使用旁路标记防止递归。
 
-源订阅通常需要两次 HTTP 下载来使用圈 X 的一次 UA 重试；`UA=1` 和 `user-agent=` 共用这一次重试。使用中继输出的 `relay=` 不在本功能支持范围内。源下载默认 10 秒、单节点默认 6.5 秒、检测队列默认 45 秒，最多 4 个并发查询。手机脚本执行时间和订阅下载超时仍需实机确认。
+源订阅通常需要两次 HTTP 下载来使用圈 X 的一次 UA 重试；上游的自动 UA 切换、`UA=1` 和 `user-agent=` 共用这一次重试，`UA=0` 仍可关闭自动 UA 切换。没有指定替换 UA 时保留原请求 UA。使用中继输出的 `relay=` 不在本功能支持范围内。源下载默认 10 秒、单节点默认 6.5 秒、检测队列默认 45 秒，最多 4 个并发查询。手机脚本执行时间和订阅下载超时仍需实机确认。
 
 退出本功能：停用“自动地区检测”辅助重写即可，原订阅地址和原有解析参数无需恢复或重填。
 
@@ -48,6 +48,7 @@ node Scripts/build-geoip-live.cjs
 
 ```text
 node tests/geoip-live.cjs
+node tests/upstream-20261204.cjs
 node tests/geoip-bridge.cjs
 node tests/geoip-browser-form.cjs
 ```
