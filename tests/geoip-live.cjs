@@ -193,7 +193,78 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   for(const node of live.nodes(sortedNames)) sortedCountries[node.id]=node.tag.startsWith('FR')?'FR':node.tag.endsWith('04')?'AT':'DE';
   equal(tags(native(sortedNames,'emoji=2&geoip-name=1&sort=🇩🇪>🇦🇹>🇫🇷','',parser,'Name Test',{
     __qx_geoip_live_plan:{countries:sortedCountries}
-  }).result),['🇩🇪 DE PublicNET 01','🇦🇹 AT PublicNET 04','🇫🇷 FR PublicNET 01'],'existing flag sort runs after automatic country name sync');
+  }).result),['🇦🇹 AT PublicNET 04','🇩🇪 DE PublicNET 01','🇫🇷 FR PublicNET 01'],
+    'automatic country name sync retains original group and source order, even when the detected flag has a separate rank');
+
+  // A corrected prefix must not require adding each detected country to sort.
+  // Match the original parser order, including subgroup and number options.
+  const orderedRows=[row('de1.example','DE PublicNET 01'),row('de2.example','DE PublicNET 02'),
+    row('de3.example','DE PublicNET 03'),de4,row('fr1.example','FR PublicNET 01'),
+    row('jp1.example','JP PrivateNET 01'),row('at1.example','AT PublicNET 01')];
+  const orderedSource=orderedRows.join('\n');
+  const orderedCountries=Object.fromEntries(live.nodes(orderedSource).map(node=>
+    [node.id,node.tag==='DE PublicNET 04'?'AT':node.tag.slice(0,2)]));
+  const orderedParams='emoji=2&geoip-name=1&sort=🇩🇪>🇫🇷>🇯🇵';
+  equal(tags(native(orderedSource,orderedParams,'',parser,'Order Test',{
+    __qx_geoip_live_plan:{countries:orderedCountries}
+  }).result),['🇩🇪 DE PublicNET 01','🇩🇪 DE PublicNET 02','🇩🇪 DE PublicNET 03',
+    '🇦🇹 AT PublicNET 04','🇫🇷 FR PublicNET 01','🇯🇵 JP PrivateNET 01','🇦🇹 AT PublicNET 01'],
+    'corrected AT 04 retains the DE position; an original AT node keeps its own unmatched position');
+  h=harness(orderedSource,{countries:orderedCountries});
+  await h.update(orderedParams);
+  const orderSecond=await h.update(orderedParams);
+  const orderThird=await h.update(orderedParams);
+  equal(tags(orderSecond),tags(orderThird),'preserved order survives a third subscription update');
+  equal(tags(orderThird)[3],'🇦🇹 AT PublicNET 04');
+  ok(h.calls.some(call=>call.opts&&call.opts.policy==='🇦🇹 AT PublicNET 04'),
+    'sort origins never leak into the exact measured routing tag');
+
+  const mixedSource=[row('mix-fr10.example','FR PrivateNET 10'),row('mix-de10.example','DE PublicNET 10'),
+    row('mix-jp2.example','JP PrivateNET 02'),row('mix-de2.example','DE PublicNET 02'),
+    row('mix-fr2.example','FR PrivateNET 02'),row('mix-de1.example','DE PrivateNET 01')].join('\n');
+  const mixedCountries=Object.fromEntries(live.nodes(mixedSource).map(node=>
+    [node.id,node.tag.startsWith('DE')?'AT':node.tag.startsWith('FR')?'CA':'US']));
+  for(const sorting of ['sort=🇩🇪>🇫🇷>🇯🇵','sort=🇩🇪<🇫🇷<🇯🇵','sort=1','sort=-1','sort=0',
+    'sort=🇩🇪>🇫🇷>🇯🇵&sortx=1','sort=🇩🇪>🇫🇷>🇯🇵&sortx=-1',
+    'sort=🇩🇪>🇫🇷>🇯🇵&sort-group=PublicNET>PrivateNET&sortx=1',
+    'sort=🇩🇪<🇫🇷<🇯🇵&sort-group=PrivateNET>PublicNET&sortx=-1',
+    'sort=1&sort-group=PrivateNET>PublicNET&sortx=1',
+    'sort=0&sort-group=PublicNET>PrivateNET&sortx=1',
+    'sort-group=PrivateNET>PublicNET&sortx=-1',
+    'sort=🇩🇪>🇫🇷>🇯🇵&suffix=1','sort=🇩🇪>🇫🇷>🇯🇵&suffix=-1',
+    'sort=🇩🇪>🇫🇷>🇯🇵&rrname=@%20$type%20$tag',
+    'sort=🇩🇪>🇫🇷>🇯🇵&rrname=@%20$index',
+    'sort=🇩🇪>🇫🇷>🇯🇵&rrname=@%20$emoji']) {
+    const params='emoji=2&geoip-name=1&'+sorting;
+    const baseline=native(mixedSource,params).result;
+    const measured=native(mixedSource,params,'',parser,'My Subscription',{
+      __qx_geoip_live_plan:{countries:mixedCountries}
+    }).result;
+    equal(plain(live.nodes(decode(measured))).map(node=>node.id),
+      plain(live.nodes(decode(baseline))).map(node=>node.id),'pre-detection ordering retained: '+sorting);
+    ok(tags(measured).every(tag=>/AT|CA|US/.test(tag)),'returned names contain detected codes: '+sorting);
+  }
+  const internationalParams='emoji=1&geoip-name=1&sort=🇩🇪>🇫🇷>🇯🇵';
+  const internationalResult=native(orderedSource,internationalParams,'',parser,'Order Test',{
+    __qx_geoip_live_plan:{countries:orderedCountries}
+  }).result;
+  equal(tags(internationalResult)[3],'🇦🇹 AT PublicNET 04','emoji=1 retains the same corrected-node position');
+  const failureOrder=native(orderedSource,orderedParams,'',parser,'Order Test',{
+    __qx_geoip_live_plan:{countries:{}}
+  }).result;
+  equal(tags(failureOrder),tags(native(orderedSource,orderedParams).result),
+    'failed measurements preserve the complete source-based display and order');
+  const manualOrder=native(orderedSource,orderedParams+'&rename=DE%20PublicNET%2004@AT%20Custom%2004',
+    '',parser,'Order Test',{__qx_geoip_live_plan:{countries:orderedCountries}}).result;
+  equal(tags(manualOrder).slice(-2),['🇦🇹 AT Custom 04','🇦🇹 AT PublicNET 01'],
+    'manual rename follows its actual name sort rather than inheriting the DE group');
+  const duplicateSource=[de4,de4,row('fr-duplicate.example','FR PublicNET 01')].join('\n');
+  const duplicateResult=native(duplicateSource,'emoji=2&geoip-name=1&sort=🇩🇪>🇫🇷','',parser,'Order Test',{
+    __qx_geoip_live_plan:{countries:{[live.identity(de4)]:'AT'}}
+  }).result;
+  equal(tags(duplicateResult).length,3,'duplicate sort keys preserve every row for existing duplicate-name handling');
+  ok(tags(duplicateResult).slice(0,2).every(tag=>tag.startsWith('🇦🇹 AT PublicNET 04')),
+    'duplicate corrected rows both retain their original country group');
   const nameUI=plain(utility.$parser.hashToUI('emoji=2&geoip-name=1'));
   ok(JSON.stringify(nameUI).includes('geoip-name'),'country naming is exposed in the visual editor');
   equal(utility.$parser.uiToHash({'emoji':'2','geoip-name':'1'}),'emoji=2&geoip-name=1','visual editor serializes the opt-in setting');

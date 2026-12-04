@@ -20,7 +20,7 @@
 
 1️⃣ ⟦𝐬𝐞𝐫𝐯𝐞𝐫 节点⟧ ➠ 参数说明:
 ⦿ emoji=1(国行设备用2)/-1, 添加/删除节点名内地区旗帜;
-⦿ geoip-name=1，配合方案2与 emoji=1/2，将名称开头已有的两位国家代码同步为本次检测结果；默认关闭，rename 改名优先;
+⦿ geoip-name=1，配合方案2与 emoji=1/2，将名称开头已有的两位国家代码同步为本次检测结果；保留改名前排序，默认关闭，rename 改名优先;
 ⦿ udp=1/-1, tfo=1/-1, 分别强制开启(关闭) 𝐮𝐝𝐩-𝐫𝐞𝐥𝐚𝐲/𝐟𝐚𝐬𝐭-𝐨𝐩𝐞𝐧;
 ⦿ uot=1, 开启 udp-over-tcp=true选项（仅限SS(R)）
 ⦿ cert=1/-1/domain, 分别开启/关闭 𝐭𝐥𝐬 证书验证；938+ 支持 domain 作为 tls-verification 校验证书域名，省略时沿用来源;
@@ -267,7 +267,7 @@ $parser.hashSchema = function () {
               description: "用 emoji 添加、移除或沿用节点名中的旗帜。",
               options: _emojiOptions() },
             { type: "select", key: "geoip-name", label: "地区代码",
-              description: "配合方案2和 emoji=1/2，本次检测成功后替换名称开头已有的两位国家代码，例如 DE 改为 AT。rename 手动改名优先；无检测结果时保留原名。",
+              description: "配合方案2和 emoji=1/2，本次检测成功后替换名称开头已有的两位国家代码，例如 DE 改为 AT，并保留改名前的排序位置。rename 手动改名优先；无检测结果时保留原名。",
               options: [
                 { label: "保留原代码", value: "" },
                 { label: "跟随检测地区", value: "1" }
@@ -751,6 +751,7 @@ var Preplace = CompileAssignments("replace", "gmi")
 var Pemoji = resourceParams.get("emoji") ?? null
 var PGeoIPName = resourceParams.get("geoip-name") === "1"
 var GeoIPManualNameServers = Object.create(null)
+var GeoIPSortOrigins = null
 // 仅记录 rename 显式设置的图标；rrname 等操作保持原有行为。
 var RenameEmojiServers = Object.create(null);
 var Pdbg = resourceParams.get("dbg") === "1"
@@ -1506,7 +1507,7 @@ function ResourceParse(body, routingRules) {
       if (Pemoji) nodes = emoji_handle(nodes, Pemoji)
       if (Psuffix == 1 || Psuffix == -1) nodes = nodes.map(Psuffix == 1 ? type_suffix : type_prefix)
       nodes = nodes.map(type_handle).map(emoji_prefix_handle).map(tag_handle)
-      if (Psort0 || PsortGroup.length) nodes = QXSort(nodes, Psort0)
+      if (Psort0 || PsortGroup.length) nodes = SortWithGeoIPOrigins(nodes, Psort0)
       if (para1.indexOf("node_index_prefix") != -1) nodes = index_handle(nodes)
       nodes = TagCheck_QX(nodes)
       if (PUOT == 1) nodes = nodes.map(UOT)
@@ -5372,6 +5373,23 @@ function isQuanXRewrite(content, report) {
 
 
 
+// Automatically corrected country prefixes retain their pre-detection sort
+// keys. Sort copies only; returned rows always contain the measured names.
+function SortWithGeoIPOrigins(nodes, para) {
+  if (!GeoIPSortOrigins) return QXSort(nodes, para);
+  var origins = GeoIPSortOrigins;
+  if (Psuffix == 1 || Psuffix == -1) origins = origins.map(Psuffix == 1 ? type_suffix : type_prefix);
+  origins = origins.map(type_handle).map(emoji_prefix_handle).map(tag_handle);
+  var displayed = new Map();
+  origins.forEach(function(origin, index) {
+    if (!displayed.has(origin)) displayed.set(origin, []);
+    displayed.get(origin).push(nodes[index]);
+  });
+  return QXSort(origins, para).map(function(origin) {
+    return displayed.get(origin).shift();
+  });
+}
+
 //根据节点名排序(不含emoji 部分)
 function QXSort(content, para) {
     var nlist = content;//.split("\n");
@@ -6319,16 +6337,22 @@ function get_emoji(emojip, sname, forcedEmoji, detectedCountry) {
 function emoji_handle(servers, Pemoji) {
     var nlist = []
     var ser0 = servers
+    var sortOrigins = [], changedSortOrigin = false;
 
     for (var i = 0; i < ser0.length; i++) {
         if (ser0[i].indexOf("tag=") != -1) {
             var oname = ser0[i].split("tag=")[1].trim();
             var hd = ser0[i].split("tag=")[0];
             var nname = oname;//emoji_del(oname);
+            var sortName = null;
             var detectedCountry = GeoIPCountryForServer(ser0[i]);
             if (PGeoIPName && GeoIPLiveRuntime && (Pemoji == 1 || Pemoji == 2) &&
                 !RenameEmojiServers[ser0[i]] && !GeoIPManualNameServers[ser0[i]]) {
                 nname = GeoIPCountryName(nname, detectedCountry);
+                if (nname !== oname && (Psort0 || PsortGroup.length)) {
+                    sortName = get_emoji(Pemoji, oname)[0];
+                    changedSortOrigin = true;
+                }
             }
             // Code: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2, Emoji: https://emojipedia.org/flags/
             if (Pemoji == 1) {
@@ -6340,8 +6364,10 @@ function emoji_handle(servers, Pemoji) {
             }
             var nserver = hd + "tag=" + nname.replace("  ", " ").trim()
             nlist.push(nserver)
+            sortOrigins.push(sortName === null ? nserver : hd + "tag=" + sortName.replace("  ", " ").trim());
         }
     }
+    GeoIPSortOrigins = changedSortOrigin ? sortOrigins : null;
     if (GeoIPRuntime && resourceParams.get("geo-debug") === "1") {
       $notify("地区缓存应用结果", "命中 " + Object.keys(GeoIPCacheHits).length + " 个节点",
         "可用缓存 " + Object.keys(GeoIPCountryCache).length + " 条；手动 rename 图标仍然优先。")
