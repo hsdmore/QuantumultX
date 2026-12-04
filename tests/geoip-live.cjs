@@ -143,6 +143,61 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   h.failGeo(false);
   equal(tags(await h.update('emoji=2&rename=US%20PublicNET%2010@🧠%20Same%20Name&sort=🧠>🇺🇸')),['🧠 Same Name','🇺🇸 JP PrivateNET 02'],'manual rename remains strongest');
   equal(tags(await h.update('emoji=2&rename=US%20PublicNET%2010@🧠%20Same%20Name&sort=🧠>🇺🇸')),['🧠 Same Name','🇺🇸 JP PrivateNET 02'],'rename is not applied twice');
+
+  // Live country-name sync is opt-in, applies to names only, and must keep
+  // routing to the previous exact tag after both the flag and prefix change.
+  const de4=row('de4.example','DE PublicNET 04');
+  h=harness(de4,{countries:{[live.identity(de4)]:'AT'}});
+  equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'first import retains source code without a measurement');
+  equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'measured Austria replaces the DE prefix with AT');
+  equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'third update keeps the new exact routing tag');
+  equal(h.calls.filter(c=>c.opts.policy).at(-1).opts.policy,'🇦🇹 AT PublicNET 04');
+  equal(decode(await h.update('emoji=2&geoip-name=1')).split(', tag=')[0],de4.split(', tag=')[0],'country naming never changes connection fields');
+  equal(tags(await h.update('emoji=2')),['🇦🇹 DE PublicNET 04'],'disabling country naming restores the source prefix while retaining measured flag');
+  equal(tags(await h.update('emoji=2&geoip-name=0')),['🇦🇹 DE PublicNET 04'],'explicit zero keeps the source prefix');
+  h.failGeo(true);
+  equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'failed lookup does not reuse a previous measured country to rename');
+  h.failGeo(false);
+  equal(tags(await h.update('emoji=2&geoip-name=1&rename=DE%20PublicNET%2004@DE%20Manual%2004')),['🇦🇹 DE Manual 04'],'manual rename text has priority over automatic name sync');
+  equal(tags(await h.update('emoji=2&geoip-name=1&rename=DE%20PublicNET%2004@🧠%20DE%20PublicNET%2004')),['🧠 DE PublicNET 04'],'manual rename icon and full name stay intact');
+  const namingCases=[
+    ['DE PublicNET 04','AT','🇦🇹 AT PublicNET 04'],
+    ['JP PrivateNET 02','US','🇺🇸 US PrivateNET 02'],
+    ['US PublicNET 01','TW','🇨🇳 TW PublicNET 01'],
+    ['🇩🇪 DE-PublicNET 04','AT','🇦🇹 AT-PublicNET 04'],
+    ['DE04','AT','🇦🇹 AT04'],
+    ['AI JUST FOR AGENT','US','🇺🇸 AI JUST FOR AGENT'],
+    ['AI PrivateNET 01','US','🇺🇸 US PrivateNET 01'],
+    ['NO LIMIT','AT','🇦🇹 NO LIMIT'],
+    ['NODE DE PublicNET 04','AT','🇦🇹 NODE DE PublicNET 04'],
+    ['de PublicNET 04','AT','🇦🇹 de PublicNET 04'],
+    ['AUT PublicNET 04','DE','🇩🇪 AUT PublicNET 04'],
+    ['DEEP PublicNET 04','AT','🇦🇹 DEEP PublicNET 04'],
+    ['ZZ PublicNET 04','AT','🇦🇹 ZZ PublicNET 04']
+  ];
+  for(const [name,country,expected] of namingCases) {
+    const input=row('country-name.example',name),id=live.identity(input);
+    const result=native(input,'emoji=2&geoip-name=1','',parser,'Name Test',{
+      __qx_geoip_live_plan:{countries:{[id]:country}}
+    }).result;
+    equal(tags(result),[expected],'country naming: '+name);
+    equal(live.identity(decode(result)),id,'name-only change retains the complete connection identity');
+  }
+  const noCountry=native(de4,'emoji=2&geoip-name=1','',parser,'Name Test',{
+    __qx_geoip_live_plan:{countries:{[live.identity(de4)]:'ZZ'}}
+  }).result;
+  equal(tags(noCountry),['🇩🇪 DE PublicNET 04'],'invalid measured country cannot rename');
+  equal(tags(native(de4,'emoji=2&geoip-name=1').result),['🇩🇪 DE PublicNET 04'],'ordinary unmeasured subscription remains unchanged');
+  const sortedNames=[row('fr.example','FR PublicNET 01'),de4,row('de1.example','DE PublicNET 01')].join('\n');
+  const sortedCountries={};
+  for(const node of live.nodes(sortedNames)) sortedCountries[node.id]=node.tag.startsWith('FR')?'FR':node.tag.endsWith('04')?'AT':'DE';
+  equal(tags(native(sortedNames,'emoji=2&geoip-name=1&sort=🇩🇪>🇦🇹>🇫🇷','',parser,'Name Test',{
+    __qx_geoip_live_plan:{countries:sortedCountries}
+  }).result),['🇩🇪 DE PublicNET 01','🇦🇹 AT PublicNET 04','🇫🇷 FR PublicNET 01'],'existing flag sort runs after automatic country name sync');
+  const nameUI=plain(utility.$parser.hashToUI('emoji=2&geoip-name=1'));
+  ok(JSON.stringify(nameUI).includes('geoip-name'),'country naming is exposed in the visual editor');
+  equal(utility.$parser.uiToHash({'emoji':'2','geoip-name':'1'}),'emoji=2&geoip-name=1','visual editor serializes the opt-in setting');
+
   const legacy=row('migration.example','US Old Baseline');h=harness(legacy);await h.update();
   const oldTag='🏴‍☠️ US Old Baseline', oldId=live.identity(legacy);
   for(const [key,value] of h.prefs.values)if(key.includes('.snapshot.')){

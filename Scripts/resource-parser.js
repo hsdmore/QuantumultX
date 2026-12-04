@@ -20,6 +20,7 @@
 
 1️⃣ ⟦𝐬𝐞𝐫𝐯𝐞𝐫 节点⟧ ➠ 参数说明:
 ⦿ emoji=1(国行设备用2)/-1, 添加/删除节点名内地区旗帜;
+⦿ geoip-name=1，配合方案2与 emoji=1/2，将名称开头已有的两位国家代码同步为本次检测结果；默认关闭，rename 改名优先;
 ⦿ udp=1/-1, tfo=1/-1, 分别强制开启(关闭) 𝐮𝐝𝐩-𝐫𝐞𝐥𝐚𝐲/𝐟𝐚𝐬𝐭-𝐨𝐩𝐞𝐧;
 ⦿ uot=1, 开启 udp-over-tcp=true选项（仅限SS(R)）
 ⦿ cert=1/-1/domain, 分别开启/关闭 𝐭𝐥𝐬 证书验证；938+ 支持 domain 作为 tls-verification 校验证书域名，省略时沿用来源;
@@ -265,6 +266,12 @@ $parser.hashSchema = function () {
             { type: "select", key: "emoji", label: "地区旗帜",
               description: "用 emoji 添加、移除或沿用节点名中的旗帜。",
               options: _emojiOptions() },
+            { type: "select", key: "geoip-name", label: "地区代码",
+              description: "配合方案2和 emoji=1/2，本次检测成功后替换名称开头已有的两位国家代码，例如 DE 改为 AT。rename 手动改名优先；无检测结果时保留原名。",
+              options: [
+                { label: "保留原代码", value: "" },
+                { label: "跟随检测地区", value: "1" }
+              ] },
             { type: "select", key: "ptn", label: "字母样式",
               description: "用 ptn 调整节点名中的英文字母。", options: _ptnOptions() },
             { type: "select", key: "npt", label: "数字样式",
@@ -742,6 +749,8 @@ var Phin0 = KeywordParameter("inhn")
 var Phout0 = KeywordParameter("outhn")
 var Preplace = CompileAssignments("replace", "gmi")
 var Pemoji = resourceParams.get("emoji") ?? null
+var PGeoIPName = resourceParams.get("geoip-name") === "1"
+var GeoIPManualNameServers = Object.create(null)
 // 仅记录 rename 显式设置的图标；rrname 等操作保持原有行为。
 var RenameEmojiServers = Object.create(null);
 var Pdbg = resourceParams.get("dbg") === "1"
@@ -1488,7 +1497,11 @@ function ResourceParse(body, routingRules) {
       if (Preplace.length) nodes = ReplaceReg(nodes, Preplace)
       if (Prname) {
         Prn = Prname;
-        nodes = nodes.map(Rename);
+        nodes = nodes.map(function (node) {
+          var renamed = Rename(node);
+          if (PGeoIPName && SortNodeName(renamed) !== SortNodeName(node)) GeoIPManualNameServers[renamed] = true;
+          return renamed;
+        });
       }
       if (Pemoji) nodes = emoji_handle(nodes, Pemoji)
       if (Psuffix == 1 || Psuffix == -1) nodes = nodes.map(Psuffix == 1 ? type_suffix : type_prefix)
@@ -5589,6 +5602,31 @@ function rename_emoji(sname, preferred) {
     return [icon + " " + plainName, icon];
 }
 
+// Only a leading explicit ISO alpha-2 code is replaced. The measured country
+// comes from this live update; no inference, cached country or connection field
+// is used to rename. Ambiguous words such as AI need a node-type/number context.
+function GeoIPCountryName(sname, detectedCountry) {
+    var helpers = QXGeoIPHelpers();
+    var country = helpers.country(detectedCountry);
+    if (!country) return sname;
+    var offset = 0, rest = sname, pattern = rename_emoji_pattern(), match;
+    while (true) {
+        var spaces = /^[ \t]*/.exec(rest)[0].length;
+        offset += spaces;
+        rest = rest.slice(spaces);
+        pattern.lastIndex = 0;
+        match = pattern.exec(rest);
+        if (!match || match.index !== 0) break;
+        offset += match[0].length;
+        rest = rest.slice(match[0].length);
+    }
+    match = /^([A-Z]{2})(?=$|[\s\d._|:\/-])/.exec(rest);
+    if (!match || !helpers.country(match[1])) return sname;
+    if (/^(?:AI|AM|AS|AT|BE|BY|DO|ID|IN|IS|IT|ME|MY|NO|SO|TO)$/.test(match[1]) &&
+        !/^[\s._|:\/-]*(?:PublicNET\b|PrivateNET\b|\d)/i.test(rest.slice(2))) return sname;
+    return sname.slice(0, offset) + country + rest.slice(2);
+}
+
 // 英文名称按完整单词/短语匹配；支持 Hong Kong、Hong-Kong 和 HongKong，允许紧接数字。
 function CountryEmojiNamePattern(keyword) {
     var letters = "A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F";
@@ -6287,11 +6325,16 @@ function emoji_handle(servers, Pemoji) {
             var oname = ser0[i].split("tag=")[1].trim();
             var hd = ser0[i].split("tag=")[0];
             var nname = oname;//emoji_del(oname);
+            var detectedCountry = GeoIPCountryForServer(ser0[i]);
+            if (PGeoIPName && GeoIPLiveRuntime && (Pemoji == 1 || Pemoji == 2) &&
+                !RenameEmojiServers[ser0[i]] && !GeoIPManualNameServers[ser0[i]]) {
+                nname = GeoIPCountryName(nname, detectedCountry);
+            }
             // Code: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2, Emoji: https://emojipedia.org/flags/
             if (Pemoji == 1) {
-                var nname = get_emoji(1, nname, RenameEmojiServers[ser0[i]], GeoIPCountryForServer(ser0[i]))[0]
+                var nname = get_emoji(1, nname, RenameEmojiServers[ser0[i]], detectedCountry)[0]
             } else if (Pemoji == 2) {
-                var nname = get_emoji(2, nname, RenameEmojiServers[ser0[i]], GeoIPCountryForServer(ser0[i]))[0]
+                var nname = get_emoji(2, nname, RenameEmojiServers[ser0[i]], detectedCountry)[0]
             } else if (Pemoji == -1) {
                 nname = emoji_del(oname);
             }
