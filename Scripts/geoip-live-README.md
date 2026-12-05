@@ -4,6 +4,8 @@
 
 原订阅地址和 `#emoji=2&rename=...&sort=...` 可以继续使用。解析器本身不能联网；配套重写负责更新期间的网络查询。更新后的数据在手机本地交给解析器，不使用订阅转换服务器。
 
+当前更新时自动换旗使用 **IP-API**：通过每个已导入节点访问 `http://ip-api.com/json?fields=status,countryCode`，只请求查询状态和两位国家代码。这与圈 X 官方公开示例使用同一查询服务；尚未对使用者手机的圈 X 1.9.0 首页实际请求抓包，不能据此保证首页与辅助脚本一定使用相同来源。免费接口使用 HTTP。当前更新时检测不会回退请求 IP.SB。原有换旗、改名流程已经手机验证；本次 IP-API 服务切换仍需手机复核。
+
 1. 第一次启用或遇到新节点：先导入，沿用原名称识别规则，例如 `US` 显示 🇺🇸、`JP` 显示 🇯🇵；名称也无法识别时才显示 🏴‍☠️。
 2. 下一次更新：通过上次导入的这个节点查询出口，显示对应国旗，并按现有参数排序。
 3. 之后每次更新重新查询。失败或本次尚未检测时也沿用名称规则；名称推断与实际检测是两种来源，不把名称推断或过期检测结果记作本次检测成功。
@@ -17,11 +19,13 @@
 
 国家代码和旗帜都来自所用 GeoIP 服务的查询结果，不代表独立核实了服务器的物理位置。排序依据只在本次解析内使用，不会写入节点名称或缓存。名称变动不会改变连接配置或丢失下次检测使用的准确节点名称。
 
-修改服务器、端口、密码、协议参数或传输路径的节点作为新节点处理。正式订阅的检测记录只保存连接配置的 SHA-256 摘要和最终节点名称，不保存订阅地址、节点密码或出口 IP。单节点测试动作另行保存一份手机本地测试配置，测试结束后可删除。GeoIP 查询服务会看到通过该节点发出的请求及其出口 IP。
+修改服务器、端口、密码、协议参数或传输路径的节点作为新节点处理。正式订阅的检测记录只保存连接配置的 SHA-256 摘要和最终节点名称，不保存订阅地址、节点密码或出口 IP；限流另存暂停截止时间。单节点测试动作另行保存一份手机本地测试配置，测试结束后可删除。GeoIP 查询服务会看到通过该节点发出的请求及其出口 IP，请求不包含订阅地址、节点配置或节点密码。
+
+IP-API 免费接口每个出口 IP 每分钟最多 45 次请求。脚本读取 `X-Rl` 和 `X-Ttl`：收到额度为零或 HTTP 429 时，按重置时间暂停后续查询；无有效重置时间时暂停 60 秒。为避免多个节点或订阅共享出口时继续超限，暂停由本机各订阅共享，不保存出口 IP。已经发出的最多 4 个请求可完成；尚未检测的节点沿用本次名称识别规则，暂停结束后的订阅更新恢复查询。
 
 ## 本机准备
 
-已有安装升级时，同时更新资源解析器和“自动地区检测”辅助重写资源。辅助重写内部捆绑了解析器代码，最终节点名称来自它；只更新 `[general]` 的 `resource_parser_url` 不足以更新捆绑代码。当前辅助规则使用 `geoip-live-rewrite.js?v=20261205-country-name-cleanup#seed=...` 区分旧脚本缓存。手动添加在 `[rewrite_local]` 中的安装可只替换 `?v=` 的值，保留原有 `#seed=` 及其值，不需要重新生成密钥。
+已有安装升级时，同时更新资源解析器和“自动地区检测”辅助重写资源。辅助重写内部捆绑了解析器代码，最终节点名称来自它；只更新 `[general]` 的 `resource_parser_url` 不足以更新捆绑代码。当前辅助规则使用 `geoip-live-rewrite.js?v=20261205-ip-api#seed=...` 区分旧脚本缓存。手动添加在 `[rewrite_local]` 中的安装可只替换 `?v=` 的值，保留原有 `#seed=` 及其值，不需要重新生成密钥。
 
 更新完成后，在**节点订阅**原有的 `#` 参数末尾添加 `&geoip-name=1`，保存并更新该节点订阅；不是添加到解析器地址或辅助脚本地址。未加此参数时，默认只更换旗帜，保留原来的地区代码。
 
@@ -65,4 +69,4 @@ node tests/geoip-bridge.cjs
 node tests/geoip-browser-form.cjs
 ```
 
-API 依据：[官方资源解析器与一次 UA 重试](https://github.com/crossutility/Quantumult-X/blob/master/resource-parser.js)、[官方指定节点发起请求示例](https://github.com/crossutility/Quantumult-X/blob/master/sample-fetch-opts-policy.js)、[官方重写配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)。地区查询使用 [IP.SB GeoIP API](https://ip.sb/api/)。签名采用 [TweetNaCl.js 1.0.3](https://github.com/dchest/tweetnacl-js/tree/1.0.3)，原许可证随源码保留。
+API 依据：[官方资源解析器与一次 UA 重试](https://github.com/crossutility/Quantumult-X/blob/master/resource-parser.js)、[官方指定节点发起请求示例](https://github.com/crossutility/Quantumult-X/blob/master/sample-fetch-opts-policy.js)、[官方重写配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)。地区查询使用 [IP-API JSON API](https://ip-api.com/docs/api:json)。签名采用 [TweetNaCl.js 1.0.3](https://github.com/dchest/tweetnacl-js/tree/1.0.3)，原许可证随源码保留。

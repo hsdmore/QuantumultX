@@ -19,6 +19,8 @@ const equal = (a,b,message) => {assert.deepEqual(a,b,message); checks++;};
 const ok = (a,message) => {assert.ok(a,message); checks++;};
 const plain = value => JSON.parse(JSON.stringify(value));
 const url = 'https://subscription.example/api/sub?token=PRIVATE_SUB_TOKEN';
+const geoIPURL = 'http://ip-api.com/json?fields=status,countryCode';
+const rateKey = 'qx.geoip.live.v2.ip-api.pause-until';
 const row = (host, name, extra='') => `shadowsocks=${host}:443, method=aes-128-gcm, password=PRIVATE_NODE_PASSWORD${extra}, tag=${name}`;
 const decode = result => Buffer.from(result.content || '', 'base64').toString('utf8');
 const tags = result => decode(result).split('\n').filter(Boolean).map(line=>line.split('tag=')[1]);
@@ -57,7 +59,7 @@ function store() {
 }
 function harness(raw, {params='emoji=2', info='upload=100;download=200;total=10000;expire=1900000000', countries={}}={}) {
   const prefs=store(),registered=new Map(),calls=[],notices=[],logs=[];
-  let body=raw, failSource=false, geoFailure=false, geoHang=false, redirectTo='', active=0, maximum=0;
+  let body=raw, failSource=false, geoFailure=false, geoHang=false, geoReply=null, redirectTo='', active=0, maximum=0;
   let settings={seed,notify:'1'};
   async function handle(ua='',requestExtra={}) {
     const done=[],timers=new Set();let resolve;
@@ -69,15 +71,21 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
       $done:value=>{done.push(plain(value));resolve(plain(value));},
       $task:{fetch:async request=>{
         calls.push(plain(request));
-        if(request.url.startsWith('https://api.ip.sb/')) {
+        if(request.opts&&request.opts.policy) {
+          equal(request.url,geoIPURL,'only the selected IP-API caller endpoint is used');
+          equal(request.method,'GET');
+          equal(Object.keys(request.headers).sort(),['Accept','Cache-Control','User-Agent'],'GeoIP request headers contain no private metadata');
+          ok(!request.body&&!request.bodyBytes,'GeoIP query has no subscription or node body');
           ok(!request.headers.Authorization&&!request.headers.Cookie,'no subscription credentials to GeoIP service');
+          equal(request.opts.redirection,false,'GeoIP redirects cannot silently select another provider');
+          equal(request.opts['auto-cookie'],false);
           ok(typeof request.opts.policy==='string'&&registered.has(request.opts.policy),'only registered exact tags may be measured');
           active++;maximum=Math.max(maximum,active);
           await new Promise(yes=>setTimeout(yes,2)); active--;
           if(geoFailure)throw Error('PRIVATE_NATIVE_ERROR');
           if(geoHang)return new Promise(()=>{});
           const entry=registered.get(request.opts.policy),country=countries[entry.id]||'US';
-          return {statusCode:200,body:JSON.stringify({country_code:country,ip:'PRIVATE_EXIT_IP'})};
+          return geoReply || {statusCode:200,body:JSON.stringify({status:'success',countryCode:country,query:'PRIVATE_EXIT_IP'})};
         }
         ok(!request.url.includes('#'),'no fragments upstream');
         ok(!request.headers['User-Agent'].includes(live.PREFIX),'handshake metadata is never sent upstream');
@@ -111,7 +119,8 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   }
   return {prefs,registered,calls,notices,logs,handle,update,
     setBody:value=>{body=value;},setSettings:value=>{settings={...settings,...value};},
-    failSource:value=>{failSource=value;},failGeo:value=>{geoFailure=value;},hangGeo:value=>{geoHang=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
+    failSource:value=>{failSource=value;},failGeo:value=>{geoFailure=value;},hangGeo:value=>{geoHang=value;},
+    setGeoReply:value=>{geoReply=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
 }
 (async()=>{
   let h=harness(row('us.example','AI JUST FOR AGENT'));
@@ -378,6 +387,50 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   const manyResult=await h.update('emoji=2&rename=@$index%20&sort=🇺🇸>🇯🇵&sortx=1');
   equal(tags(manyResult).length,13);ok(tags(manyResult).every(tag=>tag.includes('🇺🇸')));ok(h.max()<=4,'bounded concurrency');
   const queried=h.calls.filter(c=>c.opts.policy).map(c=>c.opts.policy);equal(new Set(queried).size,13,'indexed tags route to each previous node exactly once');
+
+  // IP-API needs a successful status and its own countryCode field; errors or
+  // a previous provider's JSON must not silently become measured countries.
+  const providerCases=[
+    ['failed status',{statusCode:200,body:JSON.stringify({status:'fail',countryCode:'AT',message:'PRIVATE_PROVIDER_ERROR'})}],
+    ['missing status',{statusCode:200,body:JSON.stringify({countryCode:'AT'})}],
+    ['old provider field',{statusCode:200,body:JSON.stringify({status:'success',country_code:'AT'})}],
+    ['invalid country',{statusCode:200,body:JSON.stringify({status:'success',countryCode:'ZZ'})}],
+    ['malformed JSON',{statusCode:200,body:'PRIVATE_PROVIDER_ERROR'}],
+    ['oversized body',{statusCode:200,body:'X'.repeat(65537)}],
+    ['null body object',{statusCode:200,body:'null'}],
+    ['redirect',{statusCode:302,headers:{Location:'https://another-provider.invalid/geoip'},body:''}],
+    ['HTTP failure',{statusCode:503,body:'PRIVATE_PROVIDER_ERROR'}]
+  ];
+  for(const [name,reply] of providerCases) {
+    h=harness(row('provider.example','JP PublicNET 01'));
+    await h.update('emoji=2&geoip-name=1');h.setGeoReply(reply);
+    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇯🇵 JP PublicNET 01'],'IP-API failure keeps source name and flag: '+name);
+    equal(h.calls.filter(call=>call.opts&&call.opts.policy).length,1,'no silent alternate-provider retry: '+name);
+    ok(!JSON.stringify([h.prefs.writes,h.logs,h.notices]).includes('PRIVATE_PROVIDER_ERROR'),'provider failures are not logged or persisted: '+name);
+  }
+  h=harness(many);await h.update();
+  h.setGeoReply({statusCode:429,headers:{'X-Rl':'0','x-TTL':'60'},body:'PRIVATE_PROVIDER_ERROR'});
+  equal(tags(await h.update()).length,13,'rate limiting never removes imported nodes');
+  const quotaCalls=h.calls.filter(call=>call.opts&&call.opts.policy).length;
+  ok(quotaCalls>0&&quotaCalls<=4,'quota exhaustion stops queued queries after the bounded in-flight requests');
+  const pauseUntil=JSON.parse(h.prefs.values.get(rateKey));
+  ok(pauseUntil>Date.now()+50000&&pauseUntil<=Date.now()+60000,'IP-API reset duration is remembered locally');
+  ok(tags(await h.update()).every(tag=>tag.startsWith('🇯🇵 ')),'paused queries use source inference instead of measured flags');
+  equal(h.calls.filter(call=>call.opts&&call.opts.policy).length,quotaCalls,'subsequent updates respect the shared cooldown');
+  h.setGeoReply(null);h.prefs.values.set(rateKey,JSON.stringify(Date.now()-1));
+  ok(tags(await h.update()).every(tag=>tag.startsWith('🇺🇸 ')),'queries resume after the quota window expires');
+
+  h=harness(de4);await h.update('emoji=2&geoip-name=1');
+  h.setGeoReply({statusCode:200,headers:{'x-rL':'0','X-TtL':'30'},body:JSON.stringify({status:'success',countryCode:'AT'})});
+  equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'last successful quota response still applies its result');
+  const lastQuotaCalls=h.calls.filter(call=>call.opts&&call.opts.policy).length;
+  equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'quota pause does not reuse the last measured country as fresh evidence');
+  equal(h.calls.filter(call=>call.opts&&call.opts.policy).length,lastQuotaCalls,'case-insensitive zero-remaining headers stop later queries');
+
+  h=harness(row('quota-default.example','JP PublicNET 01'));await h.update();
+  h.setGeoReply({statusCode:429,headers:{'X-Ttl':'invalid'},body:''});await h.update();
+  const defaultPause=JSON.parse(h.prefs.values.get(rateKey));
+  ok(defaultPause>Date.now()+50000&&defaultPause<=Date.now()+60000,'429 without a valid reset header uses a bounded 60-second pause');
   h=harness(row('timeout.example','US Timeout 01'));await h.update();h.setSettings({nodeTimeout:1500});h.hangGeo(true);
   equal(tags(await h.update()),['🇺🇸 US Timeout 01'],'a never-settling lookup completes with the original name fallback');
 

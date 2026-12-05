@@ -311,6 +311,8 @@ QXGeoIPParse.source = "/** \n☑️ 资源解析器 ©DONG  ⟦2026-12-04⟧\n--
   var live = QXGeoIPLive(), helpers = QXGeoIPHelpers();
   var DEMO = 'http://example.com/?qx_geoip_live_demo=1';
   var STORE = 'qx.geoip.live.v2.', DEMO_KEY = STORE + 'demo';
+  var GEOIP_URL = 'http://ip-api.com/json?fields=status,countryCode';
+  var RATE_KEY = STORE + 'ip-api.pause-until';
   var finished = false, timers = [], started = Date.now();
   function cancel(timer) { if (typeof clearTimeout === 'function') clearTimeout(timer); }
   function finish(value) {
@@ -464,6 +466,23 @@ QXGeoIPParse.source = "/** \n☑️ 资源解析器 ©DONG  ⟦2026-12-04⟧\n--
     });
     return entries;
   }
+  function geoIPPaused() {
+    var until = read(RATE_KEY), time = Date.now();
+    return typeof until === 'number' && until > time && until <= time + 3600000;
+  }
+  function geoIPRateLimit(reply) {
+    var remaining = header(reply.headers, 'x-rl').trim();
+    if (Number(reply.statusCode) !== 429 && !(/^\d+$/.test(remaining) && Number(remaining) === 0)) return;
+    var ttl = header(reply.headers, 'x-ttl').trim();
+    var seconds = /^\d+$/.test(ttl) ? Number(ttl) : 60;
+    if (!isFinite(seconds)) seconds = 60;
+    var time = Date.now(), until = time + Math.max(1, Math.min(3600, seconds)) * 1000;
+    var previous = read(RATE_KEY);
+    if (typeof previous === 'number' && previous > until && previous <= time + 3600000) until = previous;
+    // Exit IPs are not stored, so a quota exhaustion conservatively pauses
+    // further queries across subscriptions, including possibly shared exits.
+    write(RATE_KEY, until);
+  }
   function detect(nodes, previous) {
     var countries = Object.create(null), seen = Object.create(null), queue = [];
     nodes.forEach(function (node) {
@@ -474,13 +493,17 @@ QXGeoIPParse.source = "/** \n☑️ 资源解析器 ©DONG  ⟦2026-12-04⟧\n--
     var totalBudget = Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
     var until = Date.now() + totalBudget;
     function worker() {
-      if (finished || at >= queue.length || Date.now() >= until) return Promise.resolve();
+      if (finished || at >= queue.length || Date.now() >= until || geoIPPaused()) return Promise.resolve();
       var node = queue[at++];
-      return deadline(Promise.resolve().then(function () { return $task.fetch({url: 'https://api.ip.sb/geoip', method: 'GET',
+      return deadline(Promise.resolve().then(function () { return $task.fetch({url: GEOIP_URL, method: 'GET',
         headers: {'User-Agent': 'Quantumult-X-GeoIP-Live/2', 'Accept': 'application/json', 'Cache-Control': 'no-cache'},
         opts: {policy: node.tag, redirection: false, 'auto-cookie': false}, timeout: nodeBudget}); }), Math.min(nodeBudget, Math.max(1, until - Date.now()))).then(function (reply) {
-        if (!reply || Number(reply.statusCode) !== 200 || typeof reply.body !== 'string' || reply.body.length > 65536) return;
-        var value = JSON.parse(reply.body), code = helpers.country(value.country_code);
+        if (!reply) return;
+        geoIPRateLimit(reply);
+        if (Number(reply.statusCode) !== 200 || typeof reply.body !== 'string' || reply.body.length > 65536) return;
+        var value = JSON.parse(reply.body);
+        if (!value || value.status !== 'success') return;
+        var code = helpers.country(value.countryCode);
         if (code) { countries[node.id] = code; successes++; }
       }).catch(function () {}).then(worker);
     }
