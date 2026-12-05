@@ -6,6 +6,7 @@ const repo = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(repo, name), 'utf8');
 // Public RFC 8032 test seed, not the user's local signing secret.
 const seed = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
+const compactSeed = Buffer.from(seed, 'hex').toString('base64url');
 const testKey = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
 const productionKey = JSON.parse(read('Scripts/geoip-live-src/public-key.json')).publicKey;
 const fixture = source => source.split(productionKey).join(testKey);
@@ -39,6 +40,15 @@ const live = vm.runInContext('QXGeoIPLive()',utility);
 const helper = vm.runInContext('QXGeoIPHelpers()',utility);
 const publicOnly = vm.runInContext('QXGeoIPSignature().sign.keyPair.fromSeed(QXGeoIPLive().fromHex("'+seed+'")).publicKey',utility);
 equal(live.hex(publicOnly),testKey,'RFC 8032 public key');
+equal(compactSeed.length,43,'compact key retains all 32 seed bytes');
+equal(live.compactSeed(seed),compactSeed,'portable codec agrees with Node base64url');
+equal(live.compactSeed(seed.toUpperCase()),compactSeed,'existing hexadecimal keys remain case insensitive');
+equal(live.compactSeed(compactSeed),compactSeed,'compact keys stay canonical');
+equal(live.seal({test:'same signing identity'},seed),live.seal({test:'same signing identity'},compactSeed),'short and legacy key representations produce identical signatures');
+for(const invalid of ['',seed.slice(1),seed+'0',compactSeed.slice(1),compactSeed+'=',
+  compactSeed.slice(0,-1)+'B',compactSeed.replace(/./,'+'),compactSeed+'\n','QXGEO_SEED']) {
+  assert.throws(()=>live.compactSeed(invalid));checks++;
+}
 for(const text of ['', '节点 🇺🇸 🧠', 'A'.repeat(12345)]) equal(plain(live.parse(live.stringify({text}))),{text});
 const idRow = row('route.example','US');
 ok(live.identity(idRow));
@@ -60,12 +70,12 @@ function store() {
 function harness(raw, {params='emoji=2', info='upload=100;download=200;total=10000;expire=1900000000', countries={}}={}) {
   const prefs=store(),registered=new Map(),calls=[],notices=[],logs=[];
   let body=raw, failSource=false, geoFailure=false, geoHang=false, geoReply=null, redirectTo='', active=0, maximum=0;
-  let settings={seed,notify:'1'};
+  let settings={seed,notify:'1'}, scriptPath='https://scripts.example/geoip-live-rewrite.js';
   async function handle(ua='',requestExtra={}) {
     const done=[],timers=new Set();let resolve;
     const finished=new Promise(yes=>{resolve=yes;});
     const context=vm.createContext({$request:{url,method:'GET',headers:{'User-Agent':ua||'Quantumult X/973',Authorization:'PRIVATE_SOURCE_AUTH',Cookie:'PRIVATE_COOKIE','X-API-Key':'PRIVATE_EXTRA_AUTH'},...requestExtra},
-      $environment:{sourcePath:'https://scripts.example/geoip-live-rewrite.js',variables:settings},$prefs:prefs.api,
+      $environment:{sourcePath:scriptPath,variables:settings},$prefs:prefs.api,
       setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);timers.add(timer);return timer;},clearTimeout:timer=>{timers.delete(timer);clearTimeout(timer);},
       $notify:(...args)=>notices.push(args), console:{log:(...args)=>logs.push(args)},
       $done:value=>{done.push(plain(value));resolve(plain(value));},
@@ -119,6 +129,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   }
   return {prefs,registered,calls,notices,logs,handle,update,
     setBody:value=>{body=value;},setSettings:value=>{settings={...settings,...value};},
+    setScriptURL:value=>{scriptPath=value;settings={notify:'1'};},
     failSource:value=>{failSource=value;},failGeo:value=>{geoFailure=value;},hangGeo:value=>{geoHang=value;},
     setGeoReply:value=>{geoReply=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
 }
@@ -448,5 +459,79 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   ok(snippet.content.includes('hostname = subscription.example')||snippet.content.includes('hostname=subscription.example'));
   ok(!/QXGEO_SEED|QXGEO_HOST_PATTERN|qxgeo-subscription/.test(snippet.content),'all local installation placeholders substituted');
   equal((snippet.content.match(/#seed=/g)||[]).length,2,'both rules retain their script URL fragment');
+  const template=read('Scripts/geoip-live.snippet'),testTemplate=read('Scripts/geoip-live-test.snippet');
+  const configParse=(content,params,type='rewrite')=>native(content,params,'',parser,'Install',{type}).result;
+  const compactParams='geoip-key='+compactSeed+'&geoip-host=subscription.example';
+  const compact=configParse(template,compactParams);
+  ok(!compact.error,'compact helper resource parses successfully');
+  equal(compact.content,snippet.content.split(seed).join(compactSeed),'compact link expands to the identical scope and rules as legacy replace');
+  equal(configParse(template,'geoip-key='+seed+'&geoip-host=subscription.example').content,compact.content,'new parameters also accept existing 64-character keys');
+  ok(compactParams.length<installParams.length,'the actual configuration fragment is shorter');
+  equal((compactParams.match(/subscription\.example/g)||[]).length,1,'subscription hostname appears only once in the new link');
+  const multiple=configParse(template,'geoip-key='+compactSeed+'&geoip-host=Subscription.Example+second.example+subscription.example');
+  ok(!multiple.error,'multiple explicit subscription hosts are supported');
+  ok(/hostname\s*=\s*subscription\.example,\s*second\.example/.test(multiple.content),'hostname scope is normalized without broadening');
+  const rule=multiple.content.split('\n').find(line=>line.startsWith('^https?://'));
+  const matchURL=new RegExp(rule.split(' ')[0]);
+  for(const candidate of ['https://subscription.example/api/sub?token=PRIVATE','http://second.example:8080/sub']) ok(matchURL.test(candidate));
+  for(const candidate of ['https://subscriptionXexample/sub','https://subscription.example.evil/sub','https://other.example/sub']) ok(!matchURL.test(candidate),'hostname pattern does not broaden to other sites');
+  const demoConfig=configParse(testTemplate,'geoip-key='+compactSeed);
+  ok(!demoConfig.error&&demoConfig.content.includes('#seed='+compactSeed),'test resource needs only the same compact key');
+  ok(!demoConfig.content.includes('hostname'),'compact test config does not expand MitM');
+  for(const params of ['geoip-key='+compactSeed,'geoip-host=subscription.example',
+    'geoip-key=invalid&geoip-host=subscription.example','geoip-key='+'A'.repeat(43)+'&geoip-host=subscription.example',
+    'geoip-key=%ZZ&geoip-host=subscription.example',
+    ...['','*','*.example','subscription.example|.*','https://subscription.example','subscription.example/path',
+      'subscription.example:443','a..example','-a.example','a-.example','subscription.example+',
+      'subscription.example%0Ahostname%3D*','subscription.example%2Cevil.example','a'.repeat(64)+'.example']
+      .map(host=>'geoip-key='+compactSeed+'&geoip-host='+host)]) {
+    const rejected=configParse(template,params);
+    ok(rejected.error,'invalid compact settings return an error instead of partially configured rules');
+    ok(!rejected.content,'invalid settings never overwrite installed rules with placeholders');
+    ok(!JSON.stringify(rejected).includes(compactSeed),'configuration errors do not reveal the key');
+  }
+  ok(configParse('^https://example.com url reject','geoip-key='+compactSeed).error,'compact parameters only apply to a helper template');
+  ok(configParse(testTemplate,compactParams).error,'test-only resource does not silently ignore a subscription hostname');
+  const ordinary=row('unrelated.example','US PublicNET 01');
+  equal(native(ordinary,'emoji=2&'+compactParams).result,native(ordinary,'emoji=2&'+compactParams,'',original).result,'new rewrite settings do not change ordinary node parameters');
+  const compactScriptURL=compact.content.match(/https:\/\/[^\s]+#seed=[A-Za-z0-9_-]+/)[0];
+  const legacyScriptURL=snippet.content.match(/https:\/\/[^\s]+#seed=[A-Za-z0-9_-]+/)[0];
+  for(const scriptURL of [compactScriptURL,legacyScriptURL]) {
+    h=harness(row('compact-runtime.example','DE PublicNET 04'),{countries:{[live.identity(row('compact-runtime.example','DE PublicNET 04'))]:'AT'}});
+    h.setScriptURL(scriptURL);
+    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'installed helper retains first-update name fallback');
+    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'actual script URL key works for detection, naming and signatures');
+    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'legacy and compact installs preserve subsequent exact routing');
+    for(const request of h.calls) ok(!JSON.stringify(request).includes(compactSeed)&&!JSON.stringify(request).includes(seed),'neither key representation is sent on any network request');
+  }
+  // Exercise the actual local installer in isolation, never the user's private setup.
+  const os=require('node:os'), sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'qx-compact-install-'));
+  try {
+    const sandboxScripts=path.join(sandbox,'repo','Scripts'),out=path.join(sandbox,'private');
+    fs.mkdirSync(path.join(sandboxScripts,'geoip-live-src','vendor'),{recursive:true});
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out,'private-setup.json'),JSON.stringify({seed,hosts:['subscription.example']}));
+    for(const file of ['prepare-geoip-live.cjs','geoip-live-src/vendor/nacl-fast.min.js']) fs.copyFileSync(path.join(repo,'Scripts',file),path.join(sandboxScripts,file));
+    const installer=path.join(sandboxScripts,'prepare-geoip-live.cjs');
+    execFileSync(process.execPath,[installer,out,'Subscription.Example','subscription.example','second.example']);
+    const local=JSON.parse(fs.readFileSync(path.join(out,'private-setup.json'),'utf8'));
+    equal(local,{seed,hosts:['subscription.example','second.example']},'installer reuses the existing signing seed and deduplicates domains');
+    const links=JSON.parse(fs.readFileSync(path.join(out,'手机添加链接.json'),'utf8'));
+    const addURL=new URL(links['04-添加真实订阅辅助规则-测试通过后再用']);
+    const remote=JSON.parse(addURL.searchParams.get('remote-resource')).rewrite_remote[0];
+    ok(remote.includes('#geoip-key='+compactSeed+'&geoip-host=subscription.example+second.example'),'installer emits the compact real-resource link');
+    ok(!remote.includes('replace=')&&!remote.includes(seed),'legacy replacement commands and long key are absent from the new link');
+    const installed=configParse(template,remote.slice(remote.indexOf('#')+1).split(', opt-parser=')[0]);
+    equal(installed.content,multiple.content,'generated add-resource link expands to exactly the tested multiple-host rules');
+    const before=fs.readFileSync(path.join(out,'private-setup.json'),'utf8');
+    execFileSync(process.execPath,[installer,out]);
+    equal(fs.readFileSync(path.join(out,'private-setup.json'),'utf8'),before,'regenerating compact links never rotates an existing key');
+    const published=JSON.parse(fs.readFileSync(path.join(sandboxScripts,'geoip-live-src','public-key.json'),'utf8'));
+    equal(published,{publicKey:testKey},'only the matching public key is written into repository files');
+  } finally {
+    const resolved=path.resolve(sandbox);
+    if(path.dirname(resolved)!==path.resolve(os.tmpdir())||!path.basename(resolved).startsWith('qx-compact-install-')) throw Error('Unsafe test cleanup path');
+    fs.rmSync(resolved,{recursive:true,force:true});
+  }
   console.log('PASS: '+checks+' live integration assertions; real-node registration/second-update flags, privacy, retries, rename, sorting and baseline parser behavior.');
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});

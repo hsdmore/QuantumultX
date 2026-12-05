@@ -1214,6 +1214,10 @@ function Parser() {
     if (/^https?:\/\/(?:www\.)?github\.com\//i.test(link0) && IsHTML(content0)) {
       content0 = ToRaw(content0)
     }
+    if (typeQ === "rewrite" && (resourceParams.has("geoip-key") || resourceParams.has("geoip-host"))) {
+      try { content0 = QXGeoIPConfig().apply(content0, resourceParams) }
+      catch (err) { return FailResource("自动地区检测链接配置无效，请检查本机密钥、订阅域名和模板。") }
+    }
     var loonLink = /^(?:https?:\/\/(?:www\.)?nsloon\.com\/openloon\/|loon:\/\/)import\?(plugin|nodelist|rules|sub)=(.+)$/i.exec(link0)
     if (loonLink) {
       var url = /^https?%3a/i.test(loonLink[2]) ? DecodeParameter(loonLink[2]) : loonLink[2]
@@ -5909,12 +5913,20 @@ function QXGeoIPLive() {
     return result;
   }
   function hex(value) { return Array.prototype.map.call(value, function (n) { return ('0' + n.toString(16)).slice(-2); }).join(''); }
+  function seedBytes(value) {
+    if (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value)) return fromHex(value);
+    if (typeof value !== 'string' || value.length !== 43) throw Error('key');
+    var result = decode(value);
+    if (result.length !== 32) throw Error('key');
+    return result;
+  }
+  function compactSeed(value) { return encode(seedBytes(value)); }
   function source(url) { return helpers.sha256(String(url).split('#')[0]); }
   function fragment(url) { var at = String(url).indexOf('#'); return at < 0 ? '' : String(url).slice(at + 1); }
   function stringify(value) { return encode(bytes(JSON.stringify(value))); }
   function parse(value) { return JSON.parse(text(decode(value))); }
   function privateKey(seed) {
-    var pair = QXGeoIPSignature().sign.keyPair.fromSeed(fromHex(seed));
+    var pair = QXGeoIPSignature().sign.keyPair.fromSeed(seedBytes(seed));
     if (hex(pair.publicKey) !== PUBLIC_KEY) throw Error('key');
     return pair.secretKey;
   }
@@ -6004,7 +6016,38 @@ function QXGeoIPLive() {
   }
   return { PUBLIC_KEY: PUBLIC_KEY, PREFIX: PREFIX, MAX_BODY: MAX_BODY, source: source, fragment: fragment,
     seal: seal, open: open, retry: retry, readRetry: readRetry, identity: identity, nodes: nodes,
-    stringify: stringify, parse: parse, hex: hex, fromHex: fromHex, tagAt: tagAt };
+    stringify: stringify, parse: parse, hex: hex, fromHex: fromHex, compactSeed: compactSeed, tagAt: tagAt };
+}
+
+// Expand only the opt-in helper template. Ordinary resources keep their parameters.
+function QXGeoIPConfig() {
+  function hosts(value) {
+    if (typeof value !== 'string' || !value) throw Error('hosts');
+    var result = [], seen = Object.create(null);
+    value.split('+').forEach(function (item) {
+      var host = item.trim().toLowerCase();
+      if (host.length > 253 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host)) throw Error('hosts');
+      if (!seen[host]) { seen[host] = true; result.push(host); }
+    });
+    return result;
+  }
+  function apply(content, params) {
+    var seedMarker = 'QXGEO_SEED', hostMarker = 'QXGEO_HOST_PATTERN', nameMarker = 'qxgeo-subscription.invalid';
+    if (content.indexOf('#seed=' + seedMarker) < 0 || !params.has('geoip-key')) throw Error('template');
+    var needsHosts = content.indexOf(hostMarker) >= 0;
+    if (needsHosts !== (content.indexOf(nameMarker) >= 0) || needsHosts !== params.has('geoip-host')) throw Error('template');
+    var live = QXGeoIPLive(), key = live.compactSeed(decodeURIComponent(params.get('geoip-key')));
+    // A compact representation must still identify the existing public key.
+    live.seal({test: true}, key);
+    var domains = needsHosts ? hosts(decodeURIComponent(params.get('geoip-host'))) : [];
+    content = content.split(seedMarker).join(key);
+    if (needsHosts) {
+      var pattern = domains.map(function (host) { return host.replace(/\./g, '\\.'); }).join('|');
+      content = content.split(hostMarker).join(pattern).split(nameMarker).join(domains.join(', '));
+    }
+    return content;
+  }
+  return {apply: apply};
 }
 // END QX GEOIP LIVE SHARED
 

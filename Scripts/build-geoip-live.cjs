@@ -15,7 +15,7 @@ const cryptoSource = 'function QXGeoIPSignature() {\n' +
   'var module = {exports:{}}, require, self;\n' + vendor + '\n' +
   'return (QXGeoIPSignature.runtime = module.exports);\n}\n';
 const codec = read('codec.js').replace('__QX_GEOIP_LIVE_PUBLIC_KEY__', publicKey);
-const shared = cryptoSource + '\n' + codec;
+const shared = cryptoSource + '\n' + codec + '\n' + read('config.js');
 const parserPath = path.join(__dirname, 'resource-parser.js');
 let parser = fs.readFileSync(parserPath, 'utf8').replace(/\r\n/g, '\n');
 const begin = '// BEGIN QX GEOIP LIVE SHARED\n', end = '// END QX GEOIP LIVE SHARED\n';

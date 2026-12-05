@@ -43,12 +43,20 @@ function QXGeoIPLive() {
     return result;
   }
   function hex(value) { return Array.prototype.map.call(value, function (n) { return ('0' + n.toString(16)).slice(-2); }).join(''); }
+  function seedBytes(value) {
+    if (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value)) return fromHex(value);
+    if (typeof value !== 'string' || value.length !== 43) throw Error('key');
+    var result = decode(value);
+    if (result.length !== 32) throw Error('key');
+    return result;
+  }
+  function compactSeed(value) { return encode(seedBytes(value)); }
   function source(url) { return helpers.sha256(String(url).split('#')[0]); }
   function fragment(url) { var at = String(url).indexOf('#'); return at < 0 ? '' : String(url).slice(at + 1); }
   function stringify(value) { return encode(bytes(JSON.stringify(value))); }
   function parse(value) { return JSON.parse(text(decode(value))); }
   function privateKey(seed) {
-    var pair = QXGeoIPSignature().sign.keyPair.fromSeed(fromHex(seed));
+    var pair = QXGeoIPSignature().sign.keyPair.fromSeed(seedBytes(seed));
     if (hex(pair.publicKey) !== PUBLIC_KEY) throw Error('key');
     return pair.secretKey;
   }
@@ -138,5 +146,5 @@ function QXGeoIPLive() {
   }
   return { PUBLIC_KEY: PUBLIC_KEY, PREFIX: PREFIX, MAX_BODY: MAX_BODY, source: source, fragment: fragment,
     seal: seal, open: open, retry: retry, readRetry: readRetry, identity: identity, nodes: nodes,
-    stringify: stringify, parse: parse, hex: hex, fromHex: fromHex, tagAt: tagAt };
+    stringify: stringify, parse: parse, hex: hex, fromHex: fromHex, compactSeed: compactSeed, tagAt: tagAt };
 }
