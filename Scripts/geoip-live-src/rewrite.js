@@ -8,6 +8,7 @@
   var STORE = 'qx.geoip.live.v2.', DEMO_KEY = STORE + 'demo';
   var GEOIP_URL = 'http://ip-api.com/json?fields=status,countryCode';
   var RATE_KEY = STORE + 'ip-api.pause-until';
+  var REFRESH_COUNTRY_AFTER = 86400, MAX_COUNTRY_AGE = 30 * 86400;
   var finished = false, timers = [], started = Date.now();
   function cancel(timer) { if (typeof clearTimeout === 'function') clearTimeout(timer); }
   function finish(value) {
@@ -153,14 +154,22 @@
   }
   function snapshotNodes(value) {
     var entries = Object.create(null), tags = Object.create(null);
-    if (!value || value.version !== 2 || typeof value.at !== 'number' || value.at < now - 30 * 86400 ||
+    if (!value || value.version !== 2 || typeof value.at !== 'number' || value.at < now - MAX_COUNTRY_AGE ||
         value.at > now + 60 || !Array.isArray(value.nodes)) return entries;
     value.nodes.slice(0, 512).forEach(function (node) {
       if (!node || !/^[0-9a-f]{64}$/.test(node.id) || typeof node.tag !== 'string' || !node.tag || node.tag.length > 512 ||
           /[\r\n\x00]/.test(node.tag) || /^(direct|reject|proxy)$/i.test(node.tag)) return;
-      if (tags[node.tag] && tags[node.tag] !== node.id) { entries[tags[node.tag]] = ''; entries[node.id] = ''; return; }
+      if (tags[node.tag] && tags[node.tag] !== node.id) { entries[tags[node.tag]] = null; entries[node.id] = null; return; }
       tags[node.tag] = node.id;
-      if (!Object.prototype.hasOwnProperty.call(entries, node.id)) entries[node.id] = node.tag;
+      if (Object.prototype.hasOwnProperty.call(entries, node.id)) return;
+      var record = {tag: node.tag};
+      var country = helpers.country(node.country);
+      if (country && typeof node.checkedAt === 'number' &&
+          node.checkedAt >= now - MAX_COUNTRY_AGE && node.checkedAt <= now + 60) {
+        record.country = country;
+        record.checkedAt = node.checkedAt;
+      }
+      entries[node.id] = record;
     });
     return entries;
   }
@@ -182,11 +191,22 @@
     write(RATE_KEY, until);
   }
   function detect(nodes, previous) {
-    var countries = Object.create(null), seen = Object.create(null), queue = [];
+    var countries = Object.create(null), measurements = Object.create(null), seen = Object.create(null), queue = [];
     nodes.forEach(function (node) {
-      if (previous[node.id] && !seen[node.id]) { seen[node.id] = true; queue.push({id: node.id, tag: previous[node.id]}); }
+      var record = previous[node.id];
+      if (!record || seen[node.id]) return;
+      seen[node.id] = true;
+      if (fast) {
+        if (record.country) {
+          countries[node.id] = record.country;
+          if (now - record.checkedAt < REFRESH_COUNTRY_AFTER) return;
+        } else if (node.tag.indexOf('🏴‍☠️') === -1) {
+          return;
+        }
+      }
+      queue.push({id: node.id, tag: record.tag});
     });
-    var workers = Math.min(4, queue.length), at = 0, successes = 0;
+    var workers = Math.min(4, queue.length), at = 0;
     var nodeBudget = fast ? 3000 : Math.min(12000, Math.max(1500, Number(settings.nodeTimeout) || 6500));
     var totalBudget = fast ? 12000 : Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
     var until = Date.now() + totalBudget;
@@ -202,12 +222,12 @@
         var value = JSON.parse(reply.body);
         if (!value || value.status !== 'success') return;
         var code = helpers.country(value.countryCode);
-        if (code) { countries[node.id] = code; successes++; }
+        if (code) countries[node.id] = measurements[node.id] = code;
       }).catch(function () {}).then(worker);
     }
     var promises = [];
     for (var i = 0; i < workers; i++) promises.push(worker());
-    return Promise.all(promises).then(function () { return {countries: countries, measured: successes, candidates: queue.length}; });
+    return Promise.all(promises).then(function () { return {countries: countries, measurements: measurements}; });
   }
   download(url, sourceHeaders, 0).then(function (reply) {
     var status = Number(reply.statusCode);
@@ -230,15 +250,24 @@
     var plan = parse(raw, info, retry.params, retry.tag, {});
     var previous = snapshotNodes(read(snapshotKey));
     return detect(plan.geoipNodes, previous).then(function (detected) {
-      var final = parse(raw, info, retry.params, retry.tag, detected.countries);
+      var final = Object.keys(detected.countries).length ? parse(raw, info, retry.params, retry.tag, detected.countries) : plan;
       var prior = read(snapshotKey);
       if (!prior || !prior.at || prior.at <= now) {
-        write(snapshotKey, {version: 2, at: now, nodes: final.geoipNodes});
+        var recorded = snapshotNodes(prior);
+        var nodes = final.geoipNodes.map(function (node) {
+          var country = detected.measurements[node.id], previousRecord = recorded[node.id];
+          if (country) return {id: node.id, tag: node.tag, country: country, checkedAt: now};
+          if (previousRecord && previousRecord.country) {
+            return {id: node.id, tag: node.tag, country: previousRecord.country, checkedAt: previousRecord.checkedAt};
+          }
+          return node;
+        });
+        write(snapshotKey, {version: 2, at: now, nodes: nodes});
       }
       var body = seal('result', raw, info, retry.nonce, final);
       if (!silent) {
-        try { $notify('节点地区检测', '已识别 ' + detected.measured + ' / ' + final.geoipNodes.length + ' 个节点',
-          '未检测成功时沿用节点名称识别；新节点下次更新时检测。rename 手动图标优先。'); } catch (ignore) {}
+        try { $notify('节点地区检测', '本次实测 ' + Object.keys(detected.measurements).length + ' 个节点',
+          fast ? '优先沿用有效实测结果，其余按名称识别。' : '未检测成功时按名称识别，新节点下次更新时检测。'); } catch (ignore) {}
       }
       finish(response(body, reply.headers, 200, true));
     });

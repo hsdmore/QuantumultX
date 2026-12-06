@@ -549,22 +549,54 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
     [previousScriptURL,true,3000],
     [legacyMuteURL,true,3000]
   ]) {
-    h=harness(row('compact-runtime.example','DE PublicNET 04'),{countries:{[live.identity(row('compact-runtime.example','DE PublicNET 04'))]:'AT'}});
+    h=harness(row('compact-runtime.example','AI JUST FOR AGENT'));
     h.setScriptURL(scriptURL);
     if (scriptURL===fastScriptURL) {
       const [sourcePath,fragment]=scriptURL.split('#');
       h.setScriptURL(sourcePath);
       h.setSettings({seed:fragment.slice('seed='.length)});
     }
-    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'installed helper retains first-update name fallback');
-    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'actual script URL key works for detection, naming and signatures');
-    equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'legacy and compact installs preserve subsequent exact routing');
+    equal(tags(await h.update('emoji=2')),['🏴‍☠️ AI JUST FOR AGENT'],'installed helper retains first-update name fallback');
+    equal(tags(await h.update('emoji=2')),['🇺🇸 AI JUST FOR AGENT'],'actual script URL key works for detection and signatures');
+    equal(tags(await h.update('emoji=2')),['🇺🇸 AI JUST FOR AGENT'],'legacy and compact installs preserve the measured flag');
     equal(h.notices.some(notice=>notice[0]==='节点地区检测'),!silent,'only a muted install suppresses the location notification');
     const lookups=h.calls.filter(request=>request.opts.policy);
     ok(lookups.length&&lookups.every(request=>request.timeout===timeout),
       'fast mode shortens the lookup timeout without changing regular updates');
     for(const request of h.calls) ok(!JSON.stringify(request).includes(compactSeed)&&!JSON.stringify(request).includes(seed),'neither key representation is sent on any network request');
   }
+  const german=row('needs-only-de.example','DE PublicNET 04');
+  const unlabelled=row('needs-only-ai.example','AI JUST FOR AGENT');
+  h=harness([german,unlabelled].join('\n'),{countries:{[live.identity(german)]:'AT',[live.identity(unlabelled)]:'US'}});
+  h.setScriptURL(fastScriptURL);
+  const hybridParams='emoji=2&geoip-name=1';
+  const lookedUp=()=>h.calls.filter(request=>request.opts.policy).map(request=>request.opts.policy);
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🏴‍☠️ AI JUST FOR AGENT'],'first import labels known names and registers the unknown node');
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'fast mode trusts DE and measures the unlabelled node');
+  equal(lookedUp(),['🏴‍☠️ AI JUST FOR AGENT'],'fast mode does not send a query for the known country');
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'same-route updates reuse the measured flag');
+  equal(lookedUp().length,1,'a recent measurement does not delay the next update');
+  const cachedKey=[...h.prefs.values.keys()].find(key=>key.includes('.snapshot.'));
+  const cached=JSON.parse(h.prefs.values.get(cachedKey));
+  const cachedAI=cached.nodes.find(node=>node.id===live.identity(unlabelled));
+  ok(cachedAI.country==='US'&&Number.isInteger(cachedAI.checkedAt),'only actual measurement gets a cached country and time');
+  ok(!cached.nodes.find(node=>node.id===live.identity(german)).country,'a label-only country never becomes a cached measurement');
+  cachedAI.checkedAt-=86401;
+  h.prefs.values.set(cachedKey,JSON.stringify(cached));
+  h.failGeo(true);
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'failed refresh retains the last verified flag');
+  equal(lookedUp().at(-1),'🇺🇸 AI JUST FOR AGENT','expired measurement is refreshed through its current registered tag');
+  h.failGeo(false);
+  h.setScriptURL(compactScriptURL);
+  equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'full mode still independently measures a known name');
+  h.setScriptURL(fastScriptURL);
+  const afterFull=lookedUp().length;
+  equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'a verified mismatch survives switching to fast mode');
+  equal(lookedUp().length,afterFull,'both verified flags are served without requests');
+  h.setBody([german,row('changed-needs-only-ai.example','AI JUST FOR AGENT')].join('\n'));
+  equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🏴‍☠️ AI JUST FOR AGENT'],'new routes never inherit another identity’s measurement');
+  equal(lookedUp().length,afterFull,'new route is registered before the first lookup');
+
   // Exercise the actual local installer in isolation, never the user's private setup.
   const os=require('node:os'), sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'qx-compact-install-'));
   try {
