@@ -70,7 +70,7 @@ function store() {
 function harness(raw, {params='emoji=2', info='upload=100;download=200;total=10000;expire=1900000000', countries={}}={}) {
   const prefs=store(),registered=new Map(),calls=[],notices=[],logs=[];
   let body=raw, failSource=false, geoFailure=false, geoHang=false, geoReply=null, redirectTo='', active=0, maximum=0;
-  let settings={seed,notify:'1'}, scriptPath='https://scripts.example/geoip-live-rewrite.js';
+  let settings={seed}, scriptPath='https://scripts.example/geoip-live-rewrite.js';
   async function handle(ua='',requestExtra={}) {
     const done=[],timers=new Set();let resolve;
     const finished=new Promise(yes=>{resolve=yes;});
@@ -541,13 +541,15 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   const previousScriptURL=previousConfig.content.match(/https:\/\/\S+#notify=0&seed=\S+/)[0];
   ok(previousScriptURL.endsWith('&budget=12000&nodeTimeout=3000'),'cached templates retain their original option format');
   const legacyMuteURL=configParse(template,oldMute+'&fast=1').content.match(/https:\/\/\S+#notify=0&seed=\S+/)[0];
-  for(const [scriptURL,silent,timeout] of [
+  for(const [scriptURL,notified,timeout] of [
     [compactScriptURL,false,6500],
     [legacyScriptURL,false,6500],
-    [mutedScriptURL,true,6500],
-    [fastScriptURL,true,3000],
-    [previousScriptURL,true,3000],
-    [legacyMuteURL,true,3000]
+    [mutedScriptURL,false,6500],
+    [fastScriptURL,false,3000],
+    [previousScriptURL,false,3000],
+    [legacyMuteURL,false,3000],
+    [compactScriptURL+'&notify=1',true,6500],
+    [mutedScriptURL+'&notify=1',false,6500]
   ]) {
     h=harness(row('compact-runtime.example','AI JUST FOR AGENT'));
     h.setScriptURL(scriptURL);
@@ -559,7 +561,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
     equal(tags(await h.update('emoji=2')),['🏴‍☠️ AI JUST FOR AGENT'],'installed helper retains first-update name fallback');
     equal(tags(await h.update('emoji=2')),['🇺🇸 AI JUST FOR AGENT'],'actual script URL key works for detection and signatures');
     equal(tags(await h.update('emoji=2')),['🇺🇸 AI JUST FOR AGENT'],'legacy and compact installs preserve the measured flag');
-    equal(h.notices.some(notice=>notice[0]==='节点地区检测'),!silent,'only a muted install suppresses the location notification');
+    equal(h.notices.some(notice=>notice[0]==='节点地区检测'),notified,'only an explicit request enables the location notification');
     const lookups=h.calls.filter(request=>request.opts.policy);
     ok(lookups.length&&lookups.every(request=>request.timeout===timeout),
       'fast mode shortens the lookup timeout without changing regular updates');

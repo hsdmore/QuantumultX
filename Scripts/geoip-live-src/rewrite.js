@@ -69,7 +69,7 @@
       typeof $prefs !== 'object' || !$prefs || typeof setTimeout !== 'function') { error('自动地区检测的脚本环境不完整。'); return; }
   var settings = variables(), seedParts = String(settings.seed || '').split('.');
   var seed = seedParts.shift(), fast = seedParts.indexOf('fast') !== -1;
-  var silent = String(settings.notify) === '0' || seedParts.indexOf('quiet') !== -1;
+  var notify = String(settings.notify) === '1' && seedParts.indexOf('quiet') === -1;
   try {
     // Verify configuration before fetching or accepting a retry marker.
     if (seedParts.some(function (option) { return option !== 'quiet' && option !== 'fast'; })) throw Error('option');
@@ -265,7 +265,7 @@
         write(snapshotKey, {version: 2, at: now, nodes: nodes});
       }
       var body = seal('result', raw, info, retry.nonce, final);
-      if (!silent) {
+      if (notify) {
         try { $notify('节点地区检测', '本次实测 ' + Object.keys(detected.measurements).length + ' 个节点',
           fast ? '优先沿用有效实测结果，其余按名称识别。' : '未检测成功时按名称识别，新节点下次更新时检测。'); } catch (ignore) {}
       }
