@@ -129,7 +129,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   }
   return {prefs,registered,calls,notices,logs,handle,update,
     setBody:value=>{body=value;},setSettings:value=>{settings={...settings,...value};},
-    setScriptURL:value=>{scriptPath=value;settings={notify:'1'};},
+    setScriptURL:value=>{scriptPath=value;settings={};},
     failSource:value=>{failSource=value;},failGeo:value=>{geoFailure=value;},hangGeo:value=>{geoHang=value;},
     setGeoReply:value=>{geoReply=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
 }
@@ -337,6 +337,33 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   ok(JSON.stringify(nameUI).includes('geoip-name'),'country naming is exposed in the visual editor');
   equal(utility.$parser.uiToHash({'emoji':'2','geoip-name':'1'}),'emoji=2&geoip-name=1','visual editor serializes the opt-in setting');
 
+  const spaceInput={
+    rename:'[V]☠️+FR PublicNET01@FR PublicNET 01+A%2BB%40C@D%2BE',
+    sort:'AI JUST>US\\s+PublicNET>US>FR>JP',
+    'sort-group':'FOR AGENT>PublicNET>PrivateNET',
+    sortx:'1'
+  };
+  const spaceHash=utility.$parser.uiToHash(spaceInput);
+  equal(spaceHash,'rename=[V]☠️+FR%20PublicNET01@FR%20PublicNET%2001+A%2BB%40C@D%2BE'+
+    '&sort=AI%20JUST>US\\s+PublicNET>US>FR>JP&sort-group=FOR%20AGENT%3EPublicNET%3EPrivateNET&sortx=1',
+    'saving encodes spaces once and preserves delimiters, regex and existing escapes');
+  const reopened=utility.$parser.hashToUI(spaceHash);
+  equal(Object.fromEntries(reopened.sections.flatMap(section=>section.items.map(item=>[item.key,item.value]))),
+    spaceInput,'reopening shows editable spaces and keeps escaped delimiters intact');
+  const spaceSource=['US PrivateNET 02','JP PrivateNET 01','[V]US AI JUST FOR AGENT','US PublicNET 10',
+    'US PublicNET 02','FR PublicNET01','A+B@C'].map((tag,index)=>row('space-'+index+'.example',tag)).join('\n');
+  equal(tags(native(spaceSource,spaceHash).result),
+    ['US AI JUST FOR AGENT','US PublicNET 02','US PublicNET 10','US PrivateNET 02','FR PublicNET 01','JP PrivateNET 01','D+E'],
+    'the saved fragment can rename and order the subscription in one pass');
+  for(const sort of ['AI JUST>US>JP','AI%20JUST>US>JP','AI\\s+JUST>US>JP','JP<US (?:PublicNET|PrivateNET)<AI%20JUST']) {
+    const grouped=tags(native(spaceSource,'sort='+sort).result).filter(tag=>/\b(?:US|JP)\b/.test(tag));
+    equal(grouped[0],'[V]US AI JUST FOR AGENT','matches the intended sort group: '+sort);
+  }
+  for(const keyword of ['FOR AGENT','FOR%20AGENT']) {
+    equal(tags(native(spaceSource,'sort=US>JP&sort-group='+keyword+'>PublicNET>PrivateNET').result)[0],
+      '[V]US AI JUST FOR AGENT','matches the intended sort-group keyword: '+keyword);
+  }
+
   const legacy=row('migration.example','US Old Baseline');h=harness(legacy);await h.update();
   const oldTag='🏴‍☠️ US Old Baseline', oldId=live.identity(legacy);
   for(const [key,value] of h.prefs.values)if(key.includes('.snapshot.')){
@@ -458,7 +485,8 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   ok(!snippet.error,'generated rewrite resource parses successfully');
   ok(snippet.content.includes('hostname = subscription.example')||snippet.content.includes('hostname=subscription.example'));
   ok(!/QXGEO_SEED|QXGEO_HOST_PATTERN|qxgeo-subscription/.test(snippet.content),'all local installation placeholders substituted');
-  equal((snippet.content.match(/#seed=/g)||[]).length,2,'both rules retain their script URL fragment');
+  equal((snippet.content.match(/#seed=/g)||[]).length,1,'the formal resource includes one rewrite with its script URL fragment');
+  ok(!snippet.content.includes('qx_geoip_live_demo=1'),'the formal resource does not install the demo rule');
   const template=read('Scripts/geoip-live.snippet'),testTemplate=read('Scripts/geoip-live-test.snippet');
   const configParse=(content,params,type='rewrite')=>native(content,params,'',parser,'Install',{type}).result;
   const compactParams='geoip-key='+compactSeed+'&geoip-host=subscription.example';
@@ -477,6 +505,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   for(const candidate of ['https://subscriptionXexample/sub','https://subscription.example.evil/sub','https://other.example/sub']) ok(!matchURL.test(candidate),'hostname pattern does not broaden to other sites');
   const demoConfig=configParse(testTemplate,'geoip-key='+compactSeed);
   ok(!demoConfig.error&&demoConfig.content.includes('#seed='+compactSeed),'test resource needs only the same compact key');
+  ok(demoConfig.content.includes('qx_geoip_live_demo=1'),'the demo rule is available through its own resource');
   ok(!demoConfig.content.includes('hostname'),'compact test config does not expand MitM');
   for(const params of ['geoip-key='+compactSeed,'geoip-host=subscription.example',
     'geoip-key=invalid&geoip-host=subscription.example','geoip-key='+'A'.repeat(43)+'&geoip-host=subscription.example',
@@ -496,12 +525,29 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   equal(native(ordinary,'emoji=2&'+compactParams).result,native(ordinary,'emoji=2&'+compactParams,'',original).result,'new rewrite settings do not change ordinary node parameters');
   const compactScriptURL=compact.content.match(/https:\/\/[^\s]+#seed=[A-Za-z0-9_-]+/)[0];
   const legacyScriptURL=snippet.content.match(/https:\/\/[^\s]+#seed=[A-Za-z0-9_-]+/)[0];
-  for(const scriptURL of [compactScriptURL,legacyScriptURL]) {
+  const muted=configParse(template,compactParams+'&notify=0');
+  equal(muted.content,compact.content.replace(/#seed=/g,'#notify=0&seed='),'the mute option is applied to each generated rewrite script URL');
+  const oldMute=compactParams+'&replace=%23seed=@%23notify=0%26seed=';
+  equal(configParse(template,oldMute).content,muted.content,'existing mute links still work');
+  equal(configParse(testTemplate,'geoip-key='+compactSeed+'&notify=0').content,
+    demoConfig.content.replace(/#seed=/g,'#notify=0&seed='),'test rewrite supports the same mute option');
+  const mutedScriptURL=muted.content.match(/https:\/\/[^\s]+#notify=0&seed=[A-Za-z0-9_-]+/)[0];
+  const fast=configParse(template,compactParams+'&notify=0&fast=1');
+  const fastArgs='&budget=12000&nodeTimeout=3000';
+  equal(fast.content,muted.content.replace('#notify=0&seed='+compactSeed,'#notify=0&seed='+compactSeed+fastArgs),
+    'fast mode forwards both deadlines and preserves mute');
+  equal(configParse(template,oldMute+'&fast=1').content,fast.content,'fast mode also works with legacy mute links');
+  const fastScriptURL=fast.content.match(/https:\/\/\S+#notify=0&seed=\S+/)[0];
+  for(const scriptURL of [compactScriptURL,legacyScriptURL,mutedScriptURL,fastScriptURL]) {
     h=harness(row('compact-runtime.example','DE PublicNET 04'),{countries:{[live.identity(row('compact-runtime.example','DE PublicNET 04'))]:'AT'}});
     h.setScriptURL(scriptURL);
     equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'installed helper retains first-update name fallback');
     equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'actual script URL key works for detection, naming and signatures');
     equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'legacy and compact installs preserve subsequent exact routing');
+    equal(h.notices.some(notice=>notice[0]==='节点地区检测'),!scriptURL.includes('#notify=0&'),'only a muted install suppresses the location notification');
+    const lookups=h.calls.filter(request=>request.opts.policy);
+    ok(lookups.length&&lookups.every(request=>request.timeout===(scriptURL===fastScriptURL?3000:6500)),
+      'fast mode shortens the lookup timeout without changing regular updates');
     for(const request of h.calls) ok(!JSON.stringify(request).includes(compactSeed)&&!JSON.stringify(request).includes(seed),'neither key representation is sent on any network request');
   }
   // Exercise the actual local installer in isolation, never the user's private setup.
@@ -519,6 +565,8 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
     const links=JSON.parse(fs.readFileSync(path.join(out,'手机添加链接.json'),'utf8'));
     const addURL=new URL(links['04-添加真实订阅辅助规则-测试通过后再用']);
     const remote=JSON.parse(addURL.searchParams.get('remote-resource')).rewrite_remote[0];
+    ok(remote.startsWith('https://raw.githubusercontent.com/hsdmore/QuantumultX/master/Scripts/geoip-live.snippet#'),
+      'installer uses the shorter branch URL');
     ok(remote.includes('#geoip-key='+compactSeed+'&geoip-host=subscription.example+second.example'),'installer emits the compact real-resource link');
     ok(!remote.includes('replace=')&&!remote.includes(seed),'legacy replacement commands and long key are absent from the new link');
     const installed=configParse(template,remote.slice(remote.indexOf('#')+1).split(', opt-parser=')[0]);
