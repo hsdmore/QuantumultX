@@ -258,7 +258,7 @@ $parser.hashSchema = function () {
         { type: "group", title: "🏷️ 命名排序",
           items: [
             { type: "text", key: "rename", label: "节点改名",
-              description: "用 rename 改名，填 旧名@新名、前缀@ 或 @后缀。多项用 + 连接，末尾加 ☠️ 可删除片段。",
+              description: "用 rename 改名，填 旧名@新名、前缀@ 或 @后缀。可直接输入空格。多项用 + 连接，末尾加 ☠️ 可删除片段。",
               placeholder: "香港@HK+@[1X]" },
             { type: "text", key: "rrname", label: "前置改名",
               description: "用 rrname 先于正则替换和节点改名执行，写法同 rename。",
@@ -277,7 +277,7 @@ $parser.hashSchema = function () {
             { type: "select", key: "npt", label: "数字样式",
               description: "用 npt 调整节点名中的数字。", options: _nptOptions() },
             { type: "text", key: "sort", label: "节点排序",
-              description: "用 sort 在改名与旗帜处理后排序。1 正序，-1 逆序，x 随机，0 沿用原序。用 > 或 < 连接关键词或正则，按整条配置分组。",
+              description: "用 sort 在改名与旗帜处理后排序。1 正序，-1 逆序，x 随机，0 沿用原序。用 > 或 < 连接关键词或正则，可直接输入空格，按整条配置分组。",
               placeholder: "🇭🇰>🇯🇵>🇺🇸" },
             { type: "text", key: "sort-group", label: "组内类型顺序",
               description: "在每个 sort 分组内按节点名关键词排序，用 > 连接；不区分大小写，未匹配的放在该组最后。",
@@ -423,6 +423,9 @@ $parser.hashSchema = function () {
   return {version: 1, sections: sections};
 };
 
+// 复合表达式只转换空格，保留已有的转义与分隔符。
+const spaceEncodedTextKeys = ["rename", "sort"];
+
 // hashToUI：回填已声明的字段，保留未识别参数的原文。
 $parser.hashToUI = function (hash) {
   if (!hash) return { version: 1, sections: [], unknown: "" };
@@ -472,6 +475,7 @@ $parser.hashToUI = function (hash) {
       return;
     }
     try {
+      if (spaceEncodedTextKeys.includes(k)) raw = raw.replace(/%20/g, " ");
       values[k] = meta.type === "tags" ? raw.split("+").filter(Boolean).map(decodeURIComponent) :
         decodedTextKeys.includes(k) ? decodeURIComponent(raw) : raw;
     } catch (err) {
@@ -575,6 +579,7 @@ $parser.uiToHash = function (values) {
       if (k === "policy" && !serialized.trim()) return;
       if (serialized === "" && ["udp", "tfo", "aead", "user-agent"].includes(k)) return;
       if (decodedTextKeys.includes(k)) serialized = encodeURIComponent(serialized);
+      else if (spaceEncodedTextKeys.includes(k)) serialized = serialized.replace(/ /g, "%20");
     }
 
     // 复合字段按原语法处理，保留 + 和 @ 等分隔符。
@@ -5478,7 +5483,7 @@ function SortNaturalName(left, right) {
 //根据指定规则排序
 function Sort_KWD (cnt,strs) {
   strlist = strs.indexOf("<") != -1 ? strs.split("<"):strs.split(">")
-  regj = strlist.map(item => RegExp(item, "i"))
+  regj = strlist.map(item => RegExp(item.replace(/%20/g, " "), "i"))
   //dir = PsortX
   dir = strs.indexOf("<") != -1 ? -1:1
   var arr =  new Array(strlist.length+1);   //表格有n行
