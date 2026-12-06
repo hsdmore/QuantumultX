@@ -66,9 +66,12 @@
   if (header(request.headers, 'x-qx-geo-internal') === '1') { finish({}); return; }
   if (typeof $task !== 'object' || !$task || typeof $task.fetch !== 'function' ||
       typeof $prefs !== 'object' || !$prefs || typeof setTimeout !== 'function') { error('自动地区检测的脚本环境不完整。'); return; }
-  var settings = variables(), seed = String(settings.seed || '');
+  var settings = variables(), seedParts = String(settings.seed || '').split('.');
+  var seed = seedParts.shift(), fast = seedParts.indexOf('fast') !== -1;
+  var silent = String(settings.notify) === '0' || seedParts.indexOf('quiet') !== -1;
   try {
     // Verify configuration before fetching or accepting a retry marker.
+    if (seedParts.some(function (option) { return option !== 'quiet' && option !== 'fast'; })) throw Error('option');
     live.seal({test: true}, seed);
   } catch (ignore) { error('自动地区检测尚未配置本机签名密钥。'); return; }
   var now = Math.floor(Date.now() / 1000), source = live.source(url);
@@ -184,8 +187,8 @@
       if (previous[node.id] && !seen[node.id]) { seen[node.id] = true; queue.push({id: node.id, tag: previous[node.id]}); }
     });
     var workers = Math.min(4, queue.length), at = 0, successes = 0;
-    var nodeBudget = Math.min(12000, Math.max(1500, Number(settings.nodeTimeout) || 6500));
-    var totalBudget = Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
+    var nodeBudget = fast ? 3000 : Math.min(12000, Math.max(1500, Number(settings.nodeTimeout) || 6500));
+    var totalBudget = fast ? 12000 : Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
     var until = Date.now() + totalBudget;
     function worker() {
       if (finished || at >= queue.length || Date.now() >= until || geoIPPaused()) return Promise.resolve();
@@ -233,7 +236,7 @@
         write(snapshotKey, {version: 2, at: now, nodes: final.geoipNodes});
       }
       var body = seal('result', raw, info, retry.nonce, final);
-      if (String(settings.notify) !== '0') {
+      if (!silent) {
         try { $notify('节点地区检测', '已识别 ' + detected.measured + ' / ' + final.geoipNodes.length + ' 个节点',
           '未检测成功时沿用节点名称识别；新节点下次更新时检测。rename 手动图标优先。'); } catch (ignore) {}
       }

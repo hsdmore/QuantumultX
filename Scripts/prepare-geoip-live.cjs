@@ -25,7 +25,7 @@ const publicKey = Buffer.from(nacl.sign.keyPair.fromSeed(Buffer.from(config.seed
 fs.writeFileSync(privatePath, JSON.stringify(config, null, 2) + '\n');
 fs.writeFileSync(path.join(__dirname, 'geoip-live-src/public-key.json'), JSON.stringify({publicKey}, null, 2) + '\n');
 const raw = 'https://raw.githubusercontent.com/hsdmore/QuantumultX/master/Scripts/';
-const script = raw + 'geoip-live-rewrite.js?v=20261206#seed=' + compactSeed;
+const script = raw + 'geoip-live-rewrite.js?v=20261206-2#seed=' + compactSeed;
 const hostPattern = config.hosts.map(host => host.replace(/\./g, '\\.')).join('|');
 const lines = ['; 本文件含手机本地签名密钥，请勿公开上传。',
   '[rewrite_local]',

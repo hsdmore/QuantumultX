@@ -526,27 +526,42 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   const compactScriptURL=compact.content.match(/https:\/\/[^\s]+#seed=[A-Za-z0-9_-]+/)[0];
   const legacyScriptURL=snippet.content.match(/https:\/\/[^\s]+#seed=[A-Za-z0-9_-]+/)[0];
   const muted=configParse(template,compactParams+'&notify=0');
-  equal(muted.content,compact.content.replace(/#seed=/g,'#notify=0&seed='),'the mute option is applied to each generated rewrite script URL');
+  equal(muted.content,compact.content.replace('#seed='+compactSeed,'#seed='+compactSeed+'.quiet'),
+    'the mute option is carried inside the single script argument');
   const oldMute=compactParams+'&replace=%23seed=@%23notify=0%26seed=';
-  equal(configParse(template,oldMute).content,muted.content,'existing mute links still work');
   equal(configParse(testTemplate,'geoip-key='+compactSeed+'&notify=0').content,
-    demoConfig.content.replace(/#seed=/g,'#notify=0&seed='),'test rewrite supports the same mute option');
-  const mutedScriptURL=muted.content.match(/https:\/\/[^\s]+#notify=0&seed=[A-Za-z0-9_-]+/)[0];
+    demoConfig.content.replace('#seed='+compactSeed,'#seed='+compactSeed+'.quiet'),'test rewrite supports the same mute option');
+  const mutedScriptURL=muted.content.match(/https:\/\/\S+#seed=\S+/)[0];
   const fast=configParse(template,compactParams+'&notify=0&fast=1');
-  const fastArgs='&budget=12000&nodeTimeout=3000';
-  equal(fast.content,muted.content.replace('#notify=0&seed='+compactSeed,'#notify=0&seed='+compactSeed+fastArgs),
-    'fast mode forwards both deadlines and preserves mute');
-  equal(configParse(template,oldMute+'&fast=1').content,fast.content,'fast mode also works with legacy mute links');
-  const fastScriptURL=fast.content.match(/https:\/\/\S+#notify=0&seed=\S+/)[0];
-  for(const scriptURL of [compactScriptURL,legacyScriptURL,mutedScriptURL,fastScriptURL]) {
+  equal(fast.content,muted.content.replace('#seed='+compactSeed+'.quiet','#seed='+compactSeed+'.quiet.fast'),
+    'fast mode and mute share one script argument');
+  const fastScriptURL=fast.content.match(/https:\/\/\S+#seed=\S+/)[0];
+  const previousTemplate=template.replace(/^# geoip-script-options=seed\r?\n/m,'');
+  const previousConfig=configParse(previousTemplate,compactParams+'&notify=0&fast=1');
+  const previousScriptURL=previousConfig.content.match(/https:\/\/\S+#notify=0&seed=\S+/)[0];
+  ok(previousScriptURL.endsWith('&budget=12000&nodeTimeout=3000'),'cached templates retain their original option format');
+  const legacyMuteURL=configParse(template,oldMute+'&fast=1').content.match(/https:\/\/\S+#notify=0&seed=\S+/)[0];
+  for(const [scriptURL,silent,timeout] of [
+    [compactScriptURL,false,6500],
+    [legacyScriptURL,false,6500],
+    [mutedScriptURL,true,6500],
+    [fastScriptURL,true,3000],
+    [previousScriptURL,true,3000],
+    [legacyMuteURL,true,3000]
+  ]) {
     h=harness(row('compact-runtime.example','DE PublicNET 04'),{countries:{[live.identity(row('compact-runtime.example','DE PublicNET 04'))]:'AT'}});
     h.setScriptURL(scriptURL);
+    if (scriptURL===fastScriptURL) {
+      const [sourcePath,fragment]=scriptURL.split('#');
+      h.setScriptURL(sourcePath);
+      h.setSettings({seed:fragment.slice('seed='.length)});
+    }
     equal(tags(await h.update('emoji=2&geoip-name=1')),['🇩🇪 DE PublicNET 04'],'installed helper retains first-update name fallback');
     equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'actual script URL key works for detection, naming and signatures');
     equal(tags(await h.update('emoji=2&geoip-name=1')),['🇦🇹 AT PublicNET 04'],'legacy and compact installs preserve subsequent exact routing');
-    equal(h.notices.some(notice=>notice[0]==='节点地区检测'),!scriptURL.includes('#notify=0&'),'only a muted install suppresses the location notification');
+    equal(h.notices.some(notice=>notice[0]==='节点地区检测'),!silent,'only a muted install suppresses the location notification');
     const lookups=h.calls.filter(request=>request.opts.policy);
-    ok(lookups.length&&lookups.every(request=>request.timeout===(scriptURL===fastScriptURL?3000:6500)),
+    ok(lookups.length&&lookups.every(request=>request.timeout===timeout),
       'fast mode shortens the lookup timeout without changing regular updates');
     for(const request of h.calls) ok(!JSON.stringify(request).includes(compactSeed)&&!JSON.stringify(request).includes(seed),'neither key representation is sent on any network request');
   }
