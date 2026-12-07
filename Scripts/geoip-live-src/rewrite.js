@@ -9,6 +9,9 @@
   var GEOIP_URL = 'http://ip-api.com/json?fields=status,countryCode';
   var RATE_KEY = STORE + 'ip-api.pause-until';
   var REFRESH_COUNTRY_AFTER = 86400, MAX_COUNTRY_AGE = 30 * 86400;
+  // Fast mode probes measured and unlabelled nodes while the source downloads,
+  // then waits at most this long after the download for unfinished probes.
+  var PREFETCH_GRACE = 500, PREFETCH_NODE_TIMEOUT = 3000, BODY_CACHE_MAX = 1024 * 1024;
   var finished = false, timers = [], started = Date.now();
   function cancel(timer) { if (typeof clearTimeout === 'function') clearTimeout(timer); }
   function finish(value) {
@@ -78,7 +81,11 @@
   var now = Math.floor(Date.now() / 1000), source = live.source(url);
   var pendingKey = STORE + 'pending.' + source;
   var snapshotKey = STORE + 'snapshot.' + source;
-  var ua = header(request.headers, 'user-agent'), retry = null, originalUA = '';
+  var bodyKey = STORE + 'body.' + source;
+  var ua = header(request.headers, 'user-agent'), retry = null, originalUA = '', prefetched = false;
+  function forget(key) {
+    try { if (typeof $prefs.removeValueForKey === 'function') $prefs.removeValueForKey(key); else $prefs.setValueForKey('', key); } catch (ignore) {}
+  }
   var pending = read(pendingKey);
   if (!Array.isArray(pending)) pending = [];
   pending = pending.filter(function (item) { return item && typeof item.at === 'number' && item.at >= now - 300 && item.at <= now + 60; }).slice(-8);
@@ -88,6 +95,7 @@
       var matching = pending.find(function (item) { return item.nonce === retry.nonce; });
       if (!matching) throw Error('nonce');
       originalUA = typeof matching.ua === 'string' ? matching.ua : '';
+      prefetched = typeof matching.probed === 'number' && matching.probed >= 0 ? matching.probed : false;
       pending = pending.filter(function (item) { return item.nonce !== retry.nonce; });
       write(pendingKey, pending);
     }
@@ -190,28 +198,12 @@
     // further queries across subscriptions, including possibly shared exits.
     write(RATE_KEY, until);
   }
-  function detect(nodes, previous) {
-    var countries = Object.create(null), measurements = Object.create(null), seen = Object.create(null), queue = [];
-    nodes.forEach(function (node) {
-      var record = previous[node.id];
-      if (!record || seen[node.id]) return;
-      seen[node.id] = true;
-      if (fast) {
-        if (record.country) {
-          countries[node.id] = record.country;
-          if (now - record.checkedAt < REFRESH_COUNTRY_AFTER) return;
-        } else if (node.tag.indexOf('🏴‍☠️') === -1) {
-          return;
-        }
-      }
-      queue.push({id: node.id, tag: record.tag});
-    });
-    var workers = Math.min(4, queue.length), at = 0;
-    var nodeBudget = fast ? 3000 : Math.min(12000, Math.max(1500, Number(settings.nodeTimeout) || 6500));
-    var totalBudget = fast ? 12000 : Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
-    var until = Date.now() + totalBudget;
+  // Query each queued node through its own registered tag, at most four at a
+  // time. stopped() lets the prefetch abandon its queue once the update moves on.
+  function measure(queue, nodeBudget, until, found, stopped) {
+    var at = 0;
     function worker() {
-      if (finished || at >= queue.length || Date.now() >= until || geoIPPaused()) return Promise.resolve();
+      if (finished || stopped() || at >= queue.length || Date.now() >= until || geoIPPaused()) return Promise.resolve();
       var node = queue[at++];
       return deadline(Promise.resolve().then(function () { return $task.fetch({url: GEOIP_URL, method: 'GET',
         headers: {'User-Agent': 'Quantumult-X-GeoIP-Live/2', 'Accept': 'application/json', 'Cache-Control': 'no-cache'},
@@ -222,14 +214,96 @@
         var value = JSON.parse(reply.body);
         if (!value || value.status !== 'success') return;
         var code = helpers.country(value.countryCode);
-        if (code) countries[node.id] = measurements[node.id] = code;
+        if (code && !stopped()) found(node, code);
       }).catch(function () {}).then(worker);
     }
     var promises = [];
-    for (var i = 0; i < workers; i++) promises.push(worker());
-    return Promise.all(promises).then(function () { return {countries: countries, measurements: measurements}; });
+    for (var i = 0; i < Math.min(4, queue.length); i++) promises.push(worker());
+    return Promise.all(promises);
   }
-  download(url, sourceHeaders, 0).then(function (reply) {
+  function detect(nodes, previous) {
+    var countries = Object.create(null), measurements = Object.create(null), seen = Object.create(null), queue = [];
+    nodes.forEach(function (node) {
+      var record = previous[node.id];
+      if (!record || seen[node.id]) return;
+      seen[node.id] = true;
+      if (fast) {
+        if (record.country) {
+          countries[node.id] = record.country;
+          // The first round already refreshed what it could while downloading.
+          if (prefetched !== false || now - record.checkedAt < REFRESH_COUNTRY_AFTER) return;
+        } else if (prefetched !== false || node.tag.indexOf('🏴‍☠️') === -1) {
+          return;
+        }
+      }
+      queue.push({id: node.id, tag: record.tag});
+    });
+    var nodeBudget = fast ? 3000 : Math.min(12000, Math.max(1500, Number(settings.nodeTimeout) || 6500));
+    var totalBudget = fast ? 12000 : Math.min(90000, Math.max(5000, Number(settings.budget) || 45000));
+    return measure(queue, nodeBudget, Date.now() + totalBudget, function (node, code) {
+      countries[node.id] = measurements[node.id] = code;
+    }, function () { return false; }).then(function () { return {countries: countries, measurements: measurements}; });
+  }
+  // Fast mode, first round: the previous update's registered tags are already
+  // known, so measured and unlabelled nodes are probed during the download,
+  // least recently checked first. Results go into the snapshot for the retry.
+  function prefetch() {
+    if (retry || !fast || !/Quantumult(?:%20|[ _-])?X(?:[ /]|$)/i.test(ua) || geoIPPaused()) return null;
+    var previous = snapshotNodes(read(snapshotKey)), queue = [];
+    Object.keys(previous).forEach(function (id) {
+      var record = previous[id];
+      if (record && (record.country || record.tag.indexOf('🏴‍☠️') !== -1)) {
+        queue.push({id: id, tag: record.tag, checkedAt: record.country ? record.checkedAt : 0});
+      }
+    });
+    if (!queue.length) return null;
+    queue.sort(function (a, b) { return a.checkedAt - b.checkedAt; });
+    var state = {closed: false, measurements: Object.create(null)};
+    state.done = measure(queue, PREFETCH_NODE_TIMEOUT, started + 12000, function (node, code) {
+      state.measurements[node.id] = code;
+    }, function () { return state.closed; });
+    return state;
+  }
+  function settle(state) {
+    if (!state) return Promise.resolve(-1);
+    return Promise.race([state.done, new Promise(function (resolve) { timers.push(setTimeout(resolve, PREFETCH_GRACE)); })]).then(function () {
+      state.closed = true;
+      var ids = Object.keys(state.measurements);
+      try {
+        var snapshot = read(snapshotKey);
+        if (ids.length && snapshot && Array.isArray(snapshot.nodes)) {
+          snapshot.nodes.forEach(function (node) {
+            if (node && state.measurements[node.id]) { node.country = state.measurements[node.id]; node.checkedAt = now; }
+          });
+          write(snapshotKey, snapshot);
+        }
+      } catch (ignore) { return -1; }
+      return ids.length;
+    });
+  }
+  // Retry round without a UA change: reuse the first round's download.
+  function cachedSource() {
+    if (!retry) return null;
+    var slot = read(bodyKey);
+    if (!slot || slot.nonce !== retry.nonce) return null;
+    forget(bodyKey);
+    if (retry.ua || typeof slot.at !== 'number' || slot.at < now - 300 || slot.at > now + 60 || typeof slot.box !== 'string') return null;
+    try {
+      var value = live.cacheOpen(slot.box, seed, retry.nonce);
+      if (value && typeof value.body === 'string' && value.headers && typeof value.headers === 'object') {
+        return {statusCode: 200, headers: value.headers, body: value.body};
+      }
+    } catch (ignore) {}
+    return null;
+  }
+  function keepSource(nonce, reply) {
+    try {
+      if (reply.body.length > BODY_CACHE_MAX) throw Error('size');
+      write(bodyKey, {nonce: nonce, at: now, box: live.cacheSeal({body: reply.body, headers: reply.headers || {}}, seed, nonce)});
+    } catch (ignore) { forget(bodyKey); }
+  }
+  var probes = prefetch(), cached = cachedSource();
+  (cached ? Promise.resolve(cached) : download(url, sourceHeaders, 0)).then(function (reply) {
     var status = Number(reply.statusCode);
     if (status !== 200 || reply.body.length > live.MAX_BODY) { finish(response(reply.body, reply.headers, status || 502)); return; }
     var raw = reply.body, info = header(reply.headers, 'subscription-userinfo');
@@ -243,9 +317,11 @@
         if (!candidate || !candidate.retry) { finish(response(raw, reply.headers, 200)); return; }
       }
       var nonce = helpers.sha256(seed + String(Date.now()) + String(Math.random())).slice(0, 32);
-      pending.push({nonce: nonce, at: now, ua: sourceHeaders['User-Agent']}); write(pendingKey, pending.slice(-8));
-      finish(response(seal('prepare', raw, info, nonce), reply.headers, 200, true));
-      return;
+      keepSource(nonce, reply);
+      return settle(probes).then(function (probed) {
+        pending.push({nonce: nonce, at: now, ua: sourceHeaders['User-Agent'], probed: probed}); write(pendingKey, pending.slice(-8));
+        finish(response(seal('prepare', raw, info, nonce), reply.headers, 200, true));
+      });
     }
     var plan = parse(raw, info, retry.params, retry.tag, {});
     var previous = snapshotNodes(read(snapshotKey));
@@ -266,7 +342,7 @@
       }
       var body = seal('result', raw, info, retry.nonce, final);
       if (notify) {
-        try { $notify('节点地区检测', '本次实测 ' + Object.keys(detected.measurements).length + ' 个节点',
+        try { $notify('节点地区检测', '本次实测 ' + (Object.keys(detected.measurements).length + (prefetched || 0)) + ' 个节点',
           fast ? '优先沿用有效实测结果，其余按名称识别。' : '未检测成功时按名称识别，新节点下次更新时检测。'); } catch (ignore) {}
       }
       finish(response(body, reply.headers, 200, true));

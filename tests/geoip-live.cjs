@@ -399,7 +399,22 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   ok(disabled.error&&!disabled.retry,'UA=0 does not spend the GeoIP handshake on a failed import');
   equal(h.calls.length,1);
   h=harness(row('default-ua.example','Default Agent'));await h.update();
-  equal(h.calls.filter(c=>!c.opts.policy).map(c=>c.headers['User-Agent']),['Quantumult X/973','Quantumult X/973'],'no override preserves the original request UA');
+  equal(h.calls.filter(c=>!c.opts.policy).map(c=>c.headers['User-Agent']),['Quantumult X/973'],'no override: one source download with the original request UA, reused by the retry');
+  ok(![...h.prefs.values.keys()].some(key=>key.includes('.body.')),'the reused download is deleted after the retry');
+  // A stale, foreign or tampered cached download falls back to a fresh download.
+  for(const tamper of [slot=>({...slot,at:slot.at-400}),slot=>({...slot,box:slot.box.slice(0,-4)+'AAAA'}),slot=>({...slot,nonce:'b'.repeat(32)})]) {
+    h=harness(row('cache-fallback.example','Cached Node'));
+    const firstRound=await h.handle();
+    const retryUA=native(firstRound.body).result.retry.user_agent;
+    const bodyKey=[...h.prefs.values.keys()].find(key=>key.includes('.body.'));
+    ok(bodyKey,'first round keeps an encrypted copy of the download');
+    h.prefs.values.set(bodyKey,JSON.stringify(tamper(JSON.parse(h.prefs.values.get(bodyKey)))));
+    const secondRound=await h.handle(retryUA);
+    equal(tags(native(secondRound.body,'emoji=2',retryUA).result),['🏴‍☠️ Cached Node'],'fallback download still completes the update');
+    equal(h.calls.filter(c=>!c.opts.policy).length,2,'unusable cache triggers the original second download');
+  }
+  h=harness(row('cache-size.example','Big Node')+'\n#'+'x'.repeat(1024*1024));await h.update();
+  equal(h.calls.filter(c=>!c.opts.policy).length,2,'oversized subscriptions are not cached and use the original flow');
   h=harness('<html>Ordinary website</html>');const webpage=await h.handle('',{headers:{'User-Agent':'Mozilla/5.0 Safari/605.1.15'}});equal(webpage.body,'<html>Ordinary website</html>');equal(h.prefs.writes.length,0);
   equal(webpage.headers['Content-Type'],'text/html; charset=utf-8','ordinary webpage content type is preserved');
 
@@ -576,8 +591,19 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🏴‍☠️ AI JUST FOR AGENT'],'first import labels known names and registers the unknown node');
   equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'fast mode trusts DE and measures the unlabelled node');
   equal(lookedUp(),['🏴‍☠️ AI JUST FOR AGENT'],'fast mode does not send a query for the known country');
-  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'same-route updates reuse the measured flag');
-  equal(lookedUp().length,1,'a recent measurement does not delay the next update');
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'same-route updates keep the measured flag');
+  equal(lookedUp(),['🏴‍☠️ AI JUST FOR AGENT','🇺🇸 AI JUST FOR AGENT'],'the unlabelled node is re-measured every fast update; DE is never queried');
+  h.setGeoReply({statusCode:200,body:JSON.stringify({status:'success',countryCode:'JP'})});
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇯🇵 AI JUST FOR AGENT'],'an exit change on the unlabelled node shows on the very next update');
+  h.setGeoReply(null);
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'and changes back just as quickly');
+  ok(h.calls.filter(c=>!c.opts.policy).length===h.calls.filter(c=>!c.opts.policy&&c.headers['User-Agent']==='Quantumult X/973').length,'fast updates download the source once each');
+  equal(h.calls.filter(c=>!c.opts.policy).length,5,'five updates, five source downloads');
+  h.hangGeo(true);
+  const hangStart=Date.now();
+  equal(tags(await h.update(hybridParams)),['🇩🇪 DE PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'an unanswered probe keeps the last verified flag');
+  ok(Date.now()-hangStart<2000,'an unanswered probe delays the update by at most the short grace period');
+  h.hangGeo(false);
   const cachedKey=[...h.prefs.values.keys()].find(key=>key.includes('.snapshot.'));
   const cached=JSON.parse(h.prefs.values.get(cachedKey));
   const cachedAI=cached.nodes.find(node=>node.id===live.identity(unlabelled));
@@ -594,10 +620,11 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   h.setScriptURL(fastScriptURL);
   const afterFull=lookedUp().length;
   equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'a verified mismatch survives switching to fast mode');
-  equal(lookedUp().length,afterFull,'both verified flags are served without requests');
+  equal(lookedUp().length,afterFull+2,'both measured nodes are refreshed during the download');
   h.setBody([german,row('changed-needs-only-ai.example','AI JUST FOR AGENT')].join('\n'));
   equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🏴‍☠️ AI JUST FOR AGENT'],'new routes never inherit another identity’s measurement');
-  equal(lookedUp().length,afterFull,'new route is registered before the first lookup');
+  equal(lookedUp().length,afterFull+4,'only previously registered tags are probed; the new route waits for registration');
+  equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'the new route is measured on the next update');
 
   // Exercise the actual local installer in isolation, never the user's private setup.
   const os=require('node:os'), sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'qx-compact-install-'));

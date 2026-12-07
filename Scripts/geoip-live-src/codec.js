@@ -80,6 +80,24 @@ function QXGeoIPLive() {
         typeof packet.result !== 'object' || (typeof packet.result.content !== 'string' && typeof packet.result.error !== 'string'))) throw Error('result');
     return packet;
   }
+  // The first download is kept on the device for the retry round only, and
+  // encrypted with a key derived from the local seed: the store never holds
+  // subscription text or credentials in the clear.
+  function cacheBox(seed, nonce) {
+    var nacl = QXGeoIPSignature(), material = seedBytes(seed), label = bytes('qxgeo-body-cache/1');
+    var input = new Uint8Array(material.length + label.length);
+    input.set(material); input.set(label, material.length);
+    return {key: nacl.hash(input).subarray(0, 32), nonce: nacl.hash(bytes(String(nonce))).subarray(0, 24), nacl: nacl};
+  }
+  function cacheSeal(value, seed, nonce) {
+    var box = cacheBox(seed, nonce);
+    return encode(box.nacl.secretbox(bytes(JSON.stringify(value)), box.nonce, box.key));
+  }
+  function cacheOpen(value, seed, nonce) {
+    var box = cacheBox(seed, nonce), opened = box.nacl.secretbox.open(decode(value), box.nonce, box.key);
+    if (!opened) throw Error('cache');
+    return JSON.parse(text(opened));
+  }
   function retry(packet, link, tag, ua, build) {
     var value = PREFIX + stringify({ nonce: packet.nonce, params: fragment(link), tag: String(tag || ''), ua: String(ua || ''), build: build });
     if (value.length > 12288 || /[\r\n\x00]/.test(value)) throw Error('parameters');
@@ -145,6 +163,6 @@ function QXGeoIPLive() {
     return result.slice(0, 512);
   }
   return { PUBLIC_KEY: PUBLIC_KEY, PREFIX: PREFIX, MAX_BODY: MAX_BODY, source: source, fragment: fragment,
-    seal: seal, open: open, retry: retry, readRetry: readRetry, identity: identity, nodes: nodes,
+    seal: seal, open: open, retry: retry, cacheSeal: cacheSeal, cacheOpen: cacheOpen, readRetry: readRetry, identity: identity, nodes: nodes,
     stringify: stringify, parse: parse, hex: hex, fromHex: fromHex, compactSeed: compactSeed, tagAt: tagAt };
 }
