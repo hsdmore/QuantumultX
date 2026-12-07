@@ -69,7 +69,7 @@ function store() {
 }
 function harness(raw, {params='emoji=2', info='upload=100;download=200;total=10000;expire=1900000000', countries={}}={}) {
   const prefs=store(),registered=new Map(),calls=[],notices=[],logs=[];
-  let body=raw, failSource=false, geoFailure=false, geoHang=false, geoReply=null, redirectTo='', active=0, maximum=0;
+  let body=raw, failSource=false, geoFailure=false, geoHang=false, geoReply=null, redirectTo='', active=0, maximum=0, geoDelay=2;
   let settings={seed}, scriptPath='https://scripts.example/geoip-live-rewrite.js';
   async function handle(ua='',requestExtra={}) {
     const done=[],timers=new Set();let resolve;
@@ -91,7 +91,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
           equal(request.opts['auto-cookie'],false);
           ok(typeof request.opts.policy==='string'&&registered.has(request.opts.policy),'only registered exact tags may be measured');
           active++;maximum=Math.max(maximum,active);
-          await new Promise(yes=>setTimeout(yes,2)); active--;
+          await new Promise(yes=>setTimeout(yes,geoDelay)); active--;
           if(geoFailure)throw Error('PRIVATE_NATIVE_ERROR');
           if(geoHang)return new Promise(()=>{});
           const entry=registered.get(request.opts.policy),country=countries[entry.id]||'US';
@@ -131,7 +131,7 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
     setBody:value=>{body=value;},setSettings:value=>{settings={...settings,...value};},
     setScriptURL:value=>{scriptPath=value;settings={};},
     failSource:value=>{failSource=value;},failGeo:value=>{geoFailure=value;},hangGeo:value=>{geoHang=value;},
-    setGeoReply:value=>{geoReply=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
+    setGeoReply:value=>{geoReply=value;},setGeoDelay:value=>{geoDelay=value;},redirect:value=>{redirectTo=value;},max:()=>maximum};
 }
 (async()=>{
   let h=harness(row('us.example','AI JUST FOR AGENT'));
@@ -625,6 +625,15 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🏴‍☠️ AI JUST FOR AGENT'],'new routes never inherit another identity’s measurement');
   equal(lookedUp().length,afterFull+4,'only previously registered tags are probed; the new route waits for registration');
   equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'the new route is measured on the next update');
+
+  // A probe slower than the download plus grace must not leave a never-measured
+  // node unknown forever, and once measured, a slow probe keeps its flag.
+  h=harness(unlabelled);h.setScriptURL(fastScriptURL);
+  equal(tags(await h.update(hybridParams)),['🏴‍☠️ AI JUST FOR AGENT']);
+  h.setGeoDelay(1500);
+  equal(tags(await h.update(hybridParams)),['🇺🇸 AI JUST FOR AGENT'],'a slow first probe is completed in the retry round');
+  for(let i=0;i<3;i++) equal(tags(await h.update(hybridParams)),['🇺🇸 AI JUST FOR AGENT'],'a measured node never falls back to unknown on slow probes');
+  h.setGeoDelay(2);
 
   // Exercise the actual local installer in isolation, never the user's private setup.
   const os=require('node:os'), sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'qx-compact-install-'));

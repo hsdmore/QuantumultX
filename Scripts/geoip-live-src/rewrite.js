@@ -232,9 +232,11 @@
           countries[node.id] = record.country;
           // The first round already refreshed what it could while downloading.
           if (prefetched !== false || now - record.checkedAt < REFRESH_COUNTRY_AFTER) return;
-        } else if (prefetched !== false || node.tag.indexOf('🏴‍☠️') === -1) {
+        } else if (node.tag.indexOf('🏴‍☠️') === -1) {
           return;
         }
+        // A never-measured unlabelled node whose probe missed the first round
+        // gets the full per-node timeout here, so slow routes still converge.
       }
       queue.push({id: node.id, tag: record.tag});
     });
