@@ -626,6 +626,27 @@ function harness(raw, {params='emoji=2', info='upload=100;download=200;total=100
   equal(lookedUp().length,afterFull+4,'only previously registered tags are probed; the new route waits for registration');
   equal(tags(await h.update(hybridParams)),['🇦🇹 AT PublicNET 04','🇺🇸 AI JUST FOR AGENT'],'the new route is measured on the next update');
 
+  // If the retry bypasses the helper rewrite, the parser keeps existing nodes
+  // instead of re-parsing by name, which would swap a measured flag for unknown.
+  const bypassed=native(unlabelled,hybridParams,live.PREFIX+'stale').result;
+  ok(bypassed.error&&!bypassed.content,'an unwrapped retry is an error that keeps existing nodes');
+  ok(!native(unlabelled,hybridParams,'Stash').result.error,'ordinary UA retries are unaffected');
+
+  // notify=1 adds one diagnostic notification per update.
+  const diagnostic=configParse(template,compactParams+'&fast=1&notify=1');
+  equal(diagnostic.content,compact.content.replace('#seed='+compactSeed,'#seed='+compactSeed+'.fast.notify'),'notify=1 is carried in the script argument');
+  h=harness(unlabelled);h.setScriptURL(diagnostic.content.match(/https:\/\/\S+#seed=\S+/)[0]);
+  await h.update(hybridParams);
+  let notice=h.notices.at(-1);
+  equal(notice[1],'实测 0 · 沿用记录 0 · 未知 1','first import counts the unknown node');
+  ok(/第1步 \d+\.\d 秒/.test(notice[2])&&notice[2].includes('复用第1步的下载'),'timings and download reuse are shown');
+  ok(notice[2].includes('🏴‍☠️ AI JUST FOR AGENT：记录里没有这个连接配置'),'the unknown reason names the node');
+  await h.update(hybridParams);
+  notice=h.notices.at(-1);
+  equal(notice[1],'实测 1 · 沿用记录 0 · 未知 0');
+  ok(notice[2].includes('同时查询'),'the probe during the download is reported');
+  for(const secret of ['PRIVATE_NODE_PASSWORD','PRIVATE_SUB_TOKEN',compactSeed]) ok(!JSON.stringify(h.notices).includes(secret),'diagnostics never include credentials');
+
   // A probe slower than the download plus grace must not leave a never-measured
   // node unknown forever, and once measured, a slow probe keeps its flag.
   h=harness(unlabelled);h.setScriptURL(fastScriptURL);

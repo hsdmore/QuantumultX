@@ -343,11 +343,13 @@ function QXGeoIPConfig() {
     // A compact representation must still identify the existing public key.
     live.seal({test: true}, key);
     var domains = needsHosts ? hosts(decodeURIComponent(params.get('geoip-host'))) : [];
-    var silent = params.get('notify') === '0', fast = params.get('fast') === '1';
+    var silent = params.get('notify') === '0', verbose = params.get('notify') === '1', fast = params.get('fast') === '1';
     var scriptSeed = key;
     if (/^# geoip-script-options=seed\r?$/m.test(content)) {
       if (silent) scriptSeed += '.quiet';
       if (fast) scriptSeed += '.fast';
+      // Temporary diagnostics: one notification per update with timings and unknown flags.
+      if (verbose) scriptSeed += '.notify';
     } else {
       // Older cached templates may still point to a script that needs separate arguments.
       if (silent) content = content.split(seedFragment).join('#notify=0&seed=' + seedMarker);

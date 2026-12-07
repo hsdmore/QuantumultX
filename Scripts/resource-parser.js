@@ -621,6 +621,10 @@ if (GeoIPLivePlan && typeof GeoIPLivePlan === "object") {
     content0 = GeoIPLivePacket.content
     if (GeoIPLivePacket.info !== undefined) subinfo = GeoIPLivePacket.info
   } catch (err) { GeoIPLiveError = "自动地区检测数据校验失败，请更新辅助规则与解析器后重试。" }
+} else if (typeof currentUA == "string" && currentUA.indexOf("QXGeoIP/2 ") === 0) {
+  // 第二步的重试没有经过辅助重写（超时或未拦截）：按名称重新解析会把已实测的旗帜换掉，
+  // 所以报错并保留现有节点，等下次更新。
+  GeoIPLiveError = "自动地区检测第二步未完成，已保留现有节点。"
 }
 // 本地中转将原订阅和已检测的地区一同提供；解析器自身不联网或读取持久存储。
 var GeoIPCountryCache = Object.create(null)
@@ -6064,11 +6068,13 @@ function QXGeoIPConfig() {
     // A compact representation must still identify the existing public key.
     live.seal({test: true}, key);
     var domains = needsHosts ? hosts(decodeURIComponent(params.get('geoip-host'))) : [];
-    var silent = params.get('notify') === '0', fast = params.get('fast') === '1';
+    var silent = params.get('notify') === '0', verbose = params.get('notify') === '1', fast = params.get('fast') === '1';
     var scriptSeed = key;
     if (/^# geoip-script-options=seed\r?$/m.test(content)) {
       if (silent) scriptSeed += '.quiet';
       if (fast) scriptSeed += '.fast';
+      // Temporary diagnostics: one notification per update with timings and unknown flags.
+      if (verbose) scriptSeed += '.notify';
     } else {
       // Older cached templates may still point to a script that needs separate arguments.
       if (silent) content = content.split(seedFragment).join('#notify=0&seed=' + seedMarker);

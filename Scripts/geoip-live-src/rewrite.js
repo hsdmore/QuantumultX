@@ -72,17 +72,17 @@
       typeof $prefs !== 'object' || !$prefs || typeof setTimeout !== 'function') { error('自动地区检测的脚本环境不完整。'); return; }
   var settings = variables(), seedParts = String(settings.seed || '').split('.');
   var seed = seedParts.shift(), fast = seedParts.indexOf('fast') !== -1;
-  var notify = String(settings.notify) === '1' && seedParts.indexOf('quiet') === -1;
+  var notify = (String(settings.notify) === '1' || seedParts.indexOf('notify') !== -1) && seedParts.indexOf('quiet') === -1;
   try {
     // Verify configuration before fetching or accepting a retry marker.
-    if (seedParts.some(function (option) { return option !== 'quiet' && option !== 'fast'; })) throw Error('option');
+    if (seedParts.some(function (option) { return option !== 'quiet' && option !== 'fast' && option !== 'notify'; })) throw Error('option');
     live.seal({test: true}, seed);
   } catch (ignore) { error('自动地区检测尚未配置本机签名密钥。'); return; }
   var now = Math.floor(Date.now() / 1000), source = live.source(url);
   var pendingKey = STORE + 'pending.' + source;
   var snapshotKey = STORE + 'snapshot.' + source;
   var bodyKey = STORE + 'body.' + source;
-  var ua = header(request.headers, 'user-agent'), retry = null, originalUA = '', prefetched = false;
+  var ua = header(request.headers, 'user-agent'), retry = null, originalUA = '', prefetched = false, firstRound = null;
   function forget(key) {
     try { if (typeof $prefs.removeValueForKey === 'function') $prefs.removeValueForKey(key); else $prefs.setValueForKey('', key); } catch (ignore) {}
   }
@@ -96,6 +96,7 @@
       if (!matching) throw Error('nonce');
       originalUA = typeof matching.ua === 'string' ? matching.ua : '';
       prefetched = typeof matching.probed === 'number' && matching.probed >= 0 ? matching.probed : false;
+      firstRound = {total: Number(matching.total) || 0, download: Number(matching.download) || 0};
       pending = pending.filter(function (item) { return item.nonce !== retry.nonce; });
       write(pendingKey, pending);
     }
@@ -305,7 +306,9 @@
     } catch (ignore) { forget(bodyKey); }
   }
   var probes = prefetch(), cached = cachedSource();
+  var downloaded = 0;
   (cached ? Promise.resolve(cached) : download(url, sourceHeaders, 0)).then(function (reply) {
+    downloaded = Date.now() - started;
     var status = Number(reply.statusCode);
     if (status !== 200 || reply.body.length > live.MAX_BODY) { finish(response(reply.body, reply.headers, status || 502)); return; }
     var raw = reply.body, info = header(reply.headers, 'subscription-userinfo');
@@ -321,7 +324,8 @@
       var nonce = helpers.sha256(seed + String(Date.now()) + String(Math.random())).slice(0, 32);
       keepSource(nonce, reply);
       return settle(probes).then(function (probed) {
-        pending.push({nonce: nonce, at: now, ua: sourceHeaders['User-Agent'], probed: probed}); write(pendingKey, pending.slice(-8));
+        pending.push({nonce: nonce, at: now, ua: sourceHeaders['User-Agent'], probed: probed,
+          total: Date.now() - started, download: downloaded}); write(pendingKey, pending.slice(-8));
         finish(response(seal('prepare', raw, info, nonce), reply.headers, 200, true));
       });
     }
@@ -344,8 +348,24 @@
       }
       var body = seal('result', raw, info, retry.nonce, final);
       if (notify) {
-        try { $notify('节点地区检测', '本次实测 ' + (Object.keys(detected.measurements).length + (prefetched || 0)) + ' 个节点',
-          fast ? '优先沿用有效实测结果，其余按名称识别。' : '未检测成功时按名称识别，新节点下次更新时检测。'); } catch (ignore) {}
+        // Opt-in diagnostics (notify=1): timings, and why any node shows the unknown flag.
+        try {
+          var seconds = function (ms) { return (Math.round(ms / 100) / 10).toFixed(1); };
+          var measured = Object.keys(detected.measurements).length + (prefetched || 0);
+          var reused = Math.max(0, Object.keys(detected.countries).length - measured);
+          var unknown = final.geoipNodes.filter(function (node) { return node.tag.indexOf('🏴‍☠️') !== -1; });
+          var lines = [];
+          if (firstRound) lines.push('第1步 ' + seconds(firstRound.total) + ' 秒（下载订阅 ' + seconds(firstRound.download) + ' 秒' +
+            (prefetched !== false ? '，同时查询' : '') + '）');
+          lines.push('第2步 ' + seconds(Date.now() - started) + ' 秒（' + (cached ? '复用第1步的下载' : '重新下载订阅') + '）');
+          lines.push('实测记录里有 ' + Object.keys(previous).length + ' 个节点');
+          unknown.slice(0, 4).forEach(function (node) {
+            var record = previous[node.id];
+            lines.push('🏴‍☠️ ' + node.tag.replace('🏴‍☠️', '').trim() + '：' +
+              (record ? '有记录，还没测出' : '记录里没有这个连接配置'));
+          });
+          $notify('节点地区检测', '实测 ' + measured + ' · 沿用记录 ' + reused + ' · 未知 ' + unknown.length, lines.join('\n'));
+        } catch (ignore) {}
       }
       finish(response(body, reply.headers, 200, true));
     });
