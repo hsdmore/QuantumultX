@@ -1,3 +1,3 @@
 # 只处理本地测试订阅，不匹配真实订阅，不扩大 MitM 范围。
 # geoip-script-options=seed
-^http://example\.com/\?qx_geoip_live_demo=1$ (?i)^(?![\s\S]*\bx-qx-geo-internal:\s*1\b) url-and-header script-analyze-echo-response https://raw.githubusercontent.com/hsdmore/QuantumultX/ce879933d1dfadc5fc339d20a092af61c51e50a0/Scripts/geoip-live-rewrite.js#seed=QXGEO_SEED
+^http://example\.com/\?qx_geoip_live_demo=1$ (?i)^(?![\s\S]*\bx-qx-geo-internal:\s*1\b) url-and-header script-analyze-echo-response https://raw.githubusercontent.com/hsdmore/QuantumultX/0e6b2092b1da20331b96271d7252929b7de3a5e4/Scripts/geoip-live-rewrite.js#seed=QXGEO_SEED

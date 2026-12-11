@@ -1,5 +1,5 @@
 /** 
-☑️ 资源解析器 ©DONG  ⟦2026-12-06⟧
+☑️ 资源解析器 ©DONG  ⟦2026-12-07⟧
 ----------------------------------------------------------
 
 🤖 主要功能: 
@@ -624,6 +624,10 @@ if (GeoIPLivePlan && typeof GeoIPLivePlan === "object") {
     content0 = GeoIPLivePacket.content
     if (GeoIPLivePacket.info !== undefined) subinfo = GeoIPLivePacket.info
   } catch (err) { GeoIPLiveError = "自动地区检测数据校验失败，请更新辅助规则与解析器后重试。" }
+} else if (typeof currentUA == "string" && currentUA.indexOf("QXGeoIP/2 ") === 0) {
+  // 第二步的重试没有经过辅助重写（超时或未拦截）：按名称重新解析会把已实测的旗帜换掉，
+  // 所以报错并保留现有节点，等下次更新。
+  GeoIPLiveError = "自动地区检测第二步未完成，已保留现有节点。"
 }
 // 本地中转将原订阅和已检测的地区一同提供；解析器自身不联网或读取持久存储。
 var GeoIPCountryCache = Object.create(null)
@@ -5774,8 +5778,8 @@ function Sort_NodeGroups(nodes) {
 }
 
 function SortNodeName(node) {
-  var match = /(?:^|,)\s*tag\s*=\s*([^,]*)/.exec(node);
-  return match ? match[1].trim() : "";
+  var tagAt = NodeTagStart(node);
+  return tagAt < 0 ? "" : node.slice(node.indexOf("=", tagAt) + 1).trim();
 }
 
 // 比较数字片段的长度和值，避免 10 排在 2 前面，也不丢失较长编号的精度。
@@ -6267,6 +6271,24 @@ function QXGeoIPLive() {
         typeof packet.result !== 'object' || (typeof packet.result.content !== 'string' && typeof packet.result.error !== 'string'))) throw Error('result');
     return packet;
   }
+  // The first download is kept on the device for the retry round only, and
+  // encrypted with a key derived from the local seed: the store never holds
+  // subscription text or credentials in the clear.
+  function cacheBox(seed, nonce) {
+    var nacl = QXGeoIPSignature(), material = seedBytes(seed), label = bytes('qxgeo-body-cache/1');
+    var input = new Uint8Array(material.length + label.length);
+    input.set(material); input.set(label, material.length);
+    return {key: nacl.hash(input).subarray(0, 32), nonce: nacl.hash(bytes(String(nonce))).subarray(0, 24), nacl: nacl};
+  }
+  function cacheSeal(value, seed, nonce) {
+    var box = cacheBox(seed, nonce);
+    return encode(box.nacl.secretbox(bytes(JSON.stringify(value)), box.nonce, box.key));
+  }
+  function cacheOpen(value, seed, nonce) {
+    var box = cacheBox(seed, nonce), opened = box.nacl.secretbox.open(decode(value), box.nonce, box.key);
+    if (!opened) throw Error('cache');
+    return JSON.parse(text(opened));
+  }
   function retry(packet, link, tag, ua, build) {
     var value = PREFIX + stringify({ nonce: packet.nonce, params: fragment(link), tag: String(tag || ''), ua: String(ua || ''), build: build });
     if (value.length > 12288 || /[\r\n\x00]/.test(value)) throw Error('parameters');
@@ -6332,7 +6354,7 @@ function QXGeoIPLive() {
     return result.slice(0, 512);
   }
   return { PUBLIC_KEY: PUBLIC_KEY, PREFIX: PREFIX, MAX_BODY: MAX_BODY, source: source, fragment: fragment,
-    seal: seal, open: open, retry: retry, readRetry: readRetry, identity: identity, nodes: nodes,
+    seal: seal, open: open, retry: retry, cacheSeal: cacheSeal, cacheOpen: cacheOpen, readRetry: readRetry, identity: identity, nodes: nodes,
     stringify: stringify, parse: parse, hex: hex, fromHex: fromHex, compactSeed: compactSeed, tagAt: tagAt };
 }
 
@@ -6358,11 +6380,13 @@ function QXGeoIPConfig() {
     // A compact representation must still identify the existing public key.
     live.seal({test: true}, key);
     var domains = needsHosts ? hosts(decodeURIComponent(params.get('geoip-host'))) : [];
-    var silent = params.get('notify') === '0', fast = params.get('fast') === '1';
+    var silent = params.get('notify') === '0', verbose = params.get('notify') === '1', fast = params.get('fast') === '1';
     var scriptSeed = key;
     if (/^# geoip-script-options=seed\r?$/m.test(content)) {
       if (silent) scriptSeed += '.quiet';
       if (fast) scriptSeed += '.fast';
+      // Temporary diagnostics: one notification per update with timings and unknown flags.
+      if (verbose) scriptSeed += '.notify';
     } else {
       // Older cached templates may still point to a script that needs separate arguments.
       if (silent) content = content.split(seedFragment).join('#notify=0&seed=' + seedMarker);
